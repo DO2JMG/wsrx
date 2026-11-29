@@ -47,6 +47,7 @@ description = "rtl_1"
 gain = 38.0
 bias = false
 agc = false
+samprate = 2048000
 serial = 00000102 # Change serial
 ```
 
@@ -67,6 +68,7 @@ description = "rtl_2"
 gain = 38.0
 bias = false
 agc = false
+samprate = 2048000
 serial = 00000102 # Change serial
 ```
 
