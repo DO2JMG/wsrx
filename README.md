@@ -1,4 +1,3 @@
-<img width="680" height="330" alt="wsrx-install" src="https://github.com/user-attachments/assets/349881bf-553a-4b36-8749-e6865e4c351b" />
 ## wsrx Radiosonde decoder, monitoring, scan and decoder status
 
 With wsrx, you can send radiosonde telemetry to wettersonde.net via API. Radiosondes are automatically detected by the scanner.
@@ -120,7 +119,7 @@ stall.svg…]()
 
 
 
-
+<img width="680" height="330" alt="wsrx-install" src="https://github.com/user-attachments/assets/349881bf-553a-4b36-8749-e6865e4c351b" />
 
 ### Hardware required
 
