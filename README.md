@@ -63,6 +63,7 @@ What this software can do!
 - [Optional: APRS Upload](#optional-aprs-upload)
 - [Optional: GPS Position](#optional-gps-position)
 
+![wsrx installation order](wsrx-install.svg)
 
 ### Hardware required
 
