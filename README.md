@@ -119,6 +119,9 @@ What this software can do!
 stall.svg…]()
 
 
+
+
+
 ### Hardware required
 
 - Raspberry PI 4
