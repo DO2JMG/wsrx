@@ -1,4 +1,4 @@
-
+<img width="680" height="330" alt="wsrx-install" src="https://github.com/user-attachments/assets/349881bf-553a-4b36-8749-e6865e4c351b" />
 ## wsrx Radiosonde decoder, monitoring, scan and decoder status
 
 With wsrx, you can send radiosonde telemetry to wettersonde.net via API. Radiosondes are automatically detected by the scanner.
@@ -64,7 +64,60 @@ What this software can do!
 - [Optional: APRS Upload](#optional-aprs-upload)
 - [Optional: GPS Position](#optional-gps-position)
 
-<img width="607" height="371" alt="install" src="https://github.com/user-attachments/assets/1d5a23d0-39c2-447a-9f0d-83fdb50f1c20" />
+![Uploading wsrx-in<svg xmlns="http://www.w3.org/2000/svg" width="680" height="330" viewBox="0 0 680 330" role="img" aria-labelledby="t d">
+  <title id="t">wsrx installation order</title>
+  <desc id="d">Required, in this order: 1. Packages (incl. SDR drivers), 2. KA9Q radio (start radiod service), 3. wsrx + decoder (edit config.ini). Optional, any order after step 3: APRS client, GPS position, autostart.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M2 1L8 5L2 9" fill="none" stroke="#476894" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; }
+    .h { fill: #cddbee; font-size: 16px; font-weight: bold; }
+    .title { fill: #cddbee; font-size: 16px; font-weight: bold; }
+    .sub { fill: #476894; font-size: 13px; }
+    .opt-title { fill: #9ca8b8; font-size: 16px; font-weight: bold; }
+    .box { fill: #0c1828; stroke: #1d3657; stroke-width: 1.5; }
+    .opt { fill: #0c1828; stroke: #385479; stroke-width: 1.5; stroke-dasharray: 6 4; }
+  </style>
+
+  <rect width="680" height="330" rx="8" fill="#050c14"/>
+
+  <text class="h" x="40" y="44">Required – install in this order</text>
+
+  <rect class="box" x="40" y="62" width="170" height="74" rx="4"/>
+  <text class="title" x="125" y="93" text-anchor="middle">1. Packages</text>
+  <text class="sub" x="125" y="116" text-anchor="middle">incl. SDR drivers</text>
+
+  <line x1="214" y1="99" x2="250" y2="99" stroke="#476894" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect class="box" x="255" y="62" width="170" height="74" rx="4"/>
+  <text class="title" x="340" y="93" text-anchor="middle">2. KA9Q radio</text>
+  <text class="sub" x="340" y="116" text-anchor="middle">start radiod service</text>
+
+  <line x1="429" y1="99" x2="465" y2="99" stroke="#476894" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect class="box" x="470" y="62" width="170" height="74" rx="4"/>
+  <text class="title" x="555" y="93" text-anchor="middle">3. wsrx + decoder</text>
+  <text class="sub" x="555" y="116" text-anchor="middle">edit config.ini</text>
+
+  <text class="h" x="40" y="194">Optional – any order, after step 3</text>
+
+  <rect class="opt" x="40" y="212" width="170" height="74" rx="4"/>
+  <text class="opt-title" x="125" y="243" text-anchor="middle">APRS client</text>
+  <text class="sub" x="125" y="266" text-anchor="middle">aprs.ini, passcode</text>
+
+  <rect class="opt" x="255" y="212" width="170" height="74" rx="4"/>
+  <text class="opt-title" x="340" y="243" text-anchor="middle">GPS position</text>
+  <text class="sub" x="340" y="266" text-anchor="middle">user in dialout group</text>
+
+  <rect class="opt" x="470" y="212" width="170" height="74" rx="4"/>
+  <text class="opt-title" x="555" y="243" text-anchor="middle">Autostart</text>
+  <text class="sub" x="555" y="266" text-anchor="middle">systemd services</text>
+</svg>
+stall.svg…]()
+
 
 ### Hardware required
 
