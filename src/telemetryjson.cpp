@@ -142,6 +142,11 @@ bool validTypeSerial(const TelemetryFrame& frame) {
         return serial.rfind("ME", 0) == 0;
     }
 
+    if (type.find("IMET5") != std::string::npos || type.find("IMET-5") != std::string::npos) {
+        static const std::regex imet54_serial_re(R"(^IMET[0-9]{5}$)");
+        return std::regex_match(serial, imet54_serial_re);
+    }
+
     if (type.find("IMET") != std::string::npos) {
         static const std::regex imet_serial_re(R"(^IMET[0-9]{5}$)");
         return std::regex_match(serial, imet_serial_re);
@@ -229,6 +234,8 @@ std::string buildTelemetryJson(const TelemetryFrame& frame, const std::string& c
     if (!std::isnan(frame.battery_v)) addNumber1(oss, first, "voltage", frame.battery_v);
     if (!std::isnan(frame.tx_power_raw)) addInt(oss, first, "tx_power", static_cast<int>(std::llround(frame.tx_power_raw)));
     if (!std::isnan(frame.burstkilltimer_sec)) addInt(oss, first, "burstkilltimer", static_cast<int>(std::llround(frame.burstkilltimer_sec)));
+    if (!std::isnan(frame.killtimer_sec)) addInt(oss, first, "killtimer", static_cast<int>(std::llround(frame.killtimer_sec)));
+    if (!std::isnan(frame.burstkilltimer_cfg_sec)) addInt(oss, first, "burstkilltimer_cfg", static_cast<int>(std::llround(frame.burstkilltimer_cfg_sec)));
     if (frame.sats >= 0) addInt(oss, first, "sat", frame.sats);
     if (!frame.aux.empty()) addString(oss, first, "aux", frame.aux);
     if (!frame.raw_datetime.empty()) addString(oss, first, "datetime", frame.raw_datetime);

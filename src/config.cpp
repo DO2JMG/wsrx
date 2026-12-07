@@ -200,6 +200,7 @@ Config Config::load(const Args& args, const std::string& config_file) {
     cfg.decoder_type_dfm9 = iniBool(ini, "decoder.dfm9", cfg.decoder_type_dfm9);
     cfg.decoder_type_m10 = iniBool(ini, "decoder.m10", cfg.decoder_type_m10);
     cfg.decoder_type_imet4 = iniBool(ini, "decoder.imet4", cfg.decoder_type_imet4);
+    cfg.decoder_type_imet54 = iniBool(ini, "decoder.imet54", cfg.decoder_type_imet54);
     cfg.decoder_type_meisei = iniBool(ini, "decoder.meisei", cfg.decoder_type_meisei);
     cfg.decoder_type_c34c50 = iniBool(ini, "decoder.c34c50", cfg.decoder_type_c34c50);
     cfg.decoder_type_dropsonde = iniBool(ini, "decoder.dropsonde", cfg.decoder_type_dropsonde);

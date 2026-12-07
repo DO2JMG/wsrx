@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-constexpr const char* WSRX_VERSION = "0.1.11";
+constexpr const char* WSRX_VERSION = "0.1.12";
 
 struct StationLocation {
     double lat = 0.0;
@@ -48,6 +48,7 @@ struct Config {
     bool decoder_type_dfm9 = true;
     bool decoder_type_m10 = true;
     bool decoder_type_imet4 = true;
+    bool decoder_type_imet54 = true;
     bool decoder_type_meisei = true;
     bool decoder_type_c34c50 = true;
     bool decoder_type_dropsonde = true;

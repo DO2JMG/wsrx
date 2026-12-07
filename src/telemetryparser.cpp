@@ -57,7 +57,6 @@ std::string padDec(unsigned long n, int width) {
     return v;
 }
 
-
 std::string normalizeDFM(std::string type) {
     const auto colon = type.find(':');
     if (colon != std::string::npos && colon + 1 < type.size()) {
@@ -327,6 +326,18 @@ std::string normalizeCf06Ht03Serial(const std::string& serial) {
     return serial;
 }
 
+std::string normalizeImet54Serial(const std::string& serial) {
+    const auto dash = serial.find('-');
+    std::string number = (dash == std::string::npos) ? serial : serial.substr(dash + 1);
+    if (number.empty()) return serial;
+    for (unsigned char c : number) {
+        if (!std::isdigit(c)) return serial;
+    }
+    if (number.size() > 5) number = number.substr(number.size() - 5);
+    while (number.size() < 5) number = "0" + number;
+    return "IMET" + number;
+}
+
 std::string normalizeImet(const std::string& serial, int frame, const std::string& hhmmss) {
     if (frame >= 0) {
         const int seconds_of_day = secondsOfDayFromHhmmss(hhmmss);
@@ -341,7 +352,6 @@ std::string normalizeImet(const std::string& serial, int frame, const std::strin
 
     return serial;
 }
-
 
 std::string hhmmssFromIsoUtc(const std::string& iso) {
     if (iso.size() >= 19 && iso[10] == 'T' && iso[13] == ':' && iso[16] == ':') {
@@ -418,9 +428,14 @@ std::optional<TelemetryFrame> TelemetryParser::parseLine(const std::string& line
     if (auto v = extractNumber(line, "pressure")) f.pressure_hpa = *v;
     if (auto v = extractNumber(line, "batt")) f.battery_v = *v;
     if (auto v = extractNumber(line, "bt")) f.burstkilltimer_sec = *v;
+    if (auto v = extractNumber(line, "killtimer")) {
+        if (*v >= 0.0 && *v < 65535.0) f.killtimer_sec = *v;
+    }
+    if (auto v = extractNumber(line, "burstkilltimer")) {
+        if (*v > 0.0) f.burstkilltimer_cfg_sec = *v;
+    }
     if (auto v = extractNumber(line, "tx_power_raw")) f.tx_power_raw = *v;
     if (auto x = extractString(line, "aux")) f.aux = *x;
-
 
     if (auto v = extractNumber(line, "sats")) f.sats = static_cast<int>(*v);
     if (auto v = extractNumber(line, "sat")) f.sats = static_cast<int>(*v);
@@ -453,7 +468,7 @@ std::optional<TelemetryFrame> TelemetryParser::parseLine(const std::string& line
                 f.serial = current_serial_;
                 f.type = current_type_.empty() ? "RS41" : current_type_;
                 f.frame = current_frame_;
- 
+
                 current_valid_ = false;
             }
         }
@@ -472,6 +487,7 @@ std::optional<TelemetryFrame> TelemetryParser::parseLine(const std::string& line
         else if (line.find("DFM") != std::string::npos) f.type = "DFM";
         else if (line.find("M10") != std::string::npos) f.type = "M10";
         else if (line.find("M20") != std::string::npos) f.type = "M20";
+        else if (line.find("IMET5") != std::string::npos) f.type = "IMET54";
         else if (line.find("iMet") != std::string::npos || line.find("IMET") != std::string::npos) f.type = "IMET";
         else if (line.find("RS92") != std::string::npos) f.type = "RS92";
         else if (line.find("LMS") != std::string::npos) f.type = "LMS";
@@ -485,7 +501,10 @@ std::optional<TelemetryFrame> TelemetryParser::parseLine(const std::string& line
 
     f.type = normalizeDFM(f.type);
     const std::string normalized_type_upper = upperCopy(f.type);
-    if (normalized_type_upper.find("IMET") != std::string::npos || startsWith(upperCopy(f.serial), "IMET")) {
+    if (normalized_type_upper.find("IMET5") != std::string::npos) {
+        f.type = (normalized_type_upper.find("IMET50") != std::string::npos) ? "iMet-50" : "iMet-54";
+        f.serial = normalizeImet54Serial(f.serial);
+    } else if (normalized_type_upper.find("IMET") != std::string::npos || startsWith(upperCopy(f.serial), "IMET")) {
         if (normalized_type_upper.find("IMET") == std::string::npos) f.type = "IMET";
         f.serial = normalizeImet(f.serial, f.frame, f.timestamp_hhmmss);
     } else if (normalized_type_upper.find("M10") != std::string::npos || normalized_type_upper.find("M20") != std::string::npos) {

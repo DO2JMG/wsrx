@@ -7,6 +7,7 @@
 #include "telemetryparser.h"
 #include "uploader.h"
 #include "udpout.h"
+#include "velocityfill.h"
 
 #include <algorithm>
 #include <atomic>
@@ -413,6 +414,7 @@ static std::string lowerCopy(std::string s) {
 
 static std::string normalizeDecoderName(const std::string& decoder) {
     std::string d = lowerCopy(decoder);
+    if (d.find("imet5") != std::string::npos) return "imet54";
     if (d.find("rs41") != std::string::npos) return "rs41";
     if (d.find("dfm") != std::string::npos) return "dfm";
     if (d.find("m10") != std::string::npos) return "m10";
@@ -439,6 +441,7 @@ static std::string decoderLabel(const std::string& decoder) {
     if (d == "m10") return "M10";
     if (d == "m20") return "M20";
     if (d == "imet") return "IMET";
+    if (d == "imet54") return "IMET54";
     if (d == "meisei") return "IMS100";
     if (d == "c34c50") return "c34c50";
     if (d == "rs92") return "RS92";
@@ -459,6 +462,7 @@ static void validateRequiredDecoderFiles(const Config& cfg) {
         "dfm09mod",
         "m10m20mod",
         "imet4iq",
+        "imet54mod",
         "meisei100mod",
         "c50iq",
         "windsondmod",
@@ -491,6 +495,7 @@ static std::string decoderCommandPath(const Config& cfg, const std::string& deco
     if (d == "m10") return joinPath(cfg.decoder_dir, "m10m20mod");
     if (d == "m20") return joinPath(cfg.decoder_dir, "m10m20mod");
     if (d == "imet") return joinPath(cfg.decoder_dir, "imet4iq");
+    if (d == "imet54") return joinPath(cfg.decoder_dir, "imet54mod");
     if (d == "meisei") return joinPath(cfg.decoder_dir, "meisei100mod");
     if (d == "c34c50") return joinPath(cfg.decoder_dir, "c50iq");
     if (d == "s1") return joinPath(cfg.decoder_dir, "windsondmod");
@@ -515,6 +520,7 @@ static std::string decoderArgsFor(const Config& cfg, const std::string& decoder)
     if (d == "m10") return expandDecoderArgs("-vv --ptu --json --IQ {iq_offset} - {sample_rate} 16", cfg);
     if (d == "m20") return expandDecoderArgs(" -vv --ptu --json --IQ {iq_offset} - {sample_rate} 16", cfg);
     if (d == "imet") return expandDecoderArgs("--json --iq {iq_offset} - {sample_rate} 16", cfg);
+    if (d == "imet54") return expandDecoderArgs("--json --ptu --lpIQ --dc --IQ {iq_offset} - {sample_rate} 16", cfg);
     if (d == "meisei") return expandDecoderArgs("--json --dc --IQ {iq_offset} - {sample_rate} 16", cfg);
     if (d == "c34c50") return expandDecoderArgs("--json --ptu --xor-auto --lpIQ --dc --iq {iq_offset} - {sample_rate} 16", cfg);
     if (d == "s1") return expandDecoderArgs("--iq --samplerate {sample_rate} --json --frequency {frequency_hz}", cfg);
@@ -557,7 +563,7 @@ static std::optional<ScanDetection> parseDftDetectOutput(const std::string& outp
     ScanDetection det;
     det.frequency_mhz = frequency_mhz;
 
-    const std::vector<std::string> known = {"RS41", "RS92", "DFM", "M10", "M20", "IMET", "LMS6", "MEISEI", "MRZ", "MTS01", "S1", "RD94RD41", "CF6GTH", "C34C50"};
+    const std::vector<std::string> known = {"RS41", "RS92", "DFM", "M10", "M20", "IMET5", "IMET", "LMS6", "MEISEI", "MRZ", "MTS01", "S1", "RD94RD41", "CF6GTH", "C34C50"};
     for (const auto& k : known) {
         if (first_line.find(k) != std::string::npos) {
             det.sonde_type = k;
@@ -579,7 +585,6 @@ static std::optional<ScanDetection> parseDftDetectOutput(const std::string& outp
 
     return det;
 }
-
 
 struct SpectrumBin {
     double frequency_hz = 0.0;
@@ -827,11 +832,13 @@ static void writeVersionJson(const std::string& base_dir, Logger& log) {
     }
 }
 
-
+static std::mutex g_blacklist_mutex;
+static std::vector<double> g_blacklist_mhz;
 
 static bool isBlacklistedFrequencyHz(const Config& cfg, double frequency_hz) {
     const double width_hz = std::max(0.0, cfg.scan_active_skip_width_khz) * 1000.0;
-    for (double mhz : cfg.scan_blacklist_mhz) {
+    std::lock_guard<std::mutex> lock(g_blacklist_mutex);
+    for (double mhz : g_blacklist_mhz) {
         if (!std::isfinite(mhz) || mhz <= 0.0) continue;
         if (std::fabs(frequency_hz - mhz * 1000000.0) <= width_hz) return true;
     }
@@ -1203,6 +1210,7 @@ static std::string buildScanTypesList(const Config& cfg, Logger& log) {
     if (cfg.decoder_type_dfm9) types.push_back("DFM9");
     if (cfg.decoder_type_m10) types.push_back("M10");
     if (cfg.decoder_type_imet4) types.push_back("IMET4");
+    if (cfg.decoder_type_imet54) types.push_back("IMET5");
     if (cfg.decoder_type_meisei) types.push_back("MEISEI");
     if (cfg.decoder_type_c34c50) types.push_back("C34C50");
     if (cfg.decoder_type_dropsonde) types.push_back("RD94RD41");
@@ -1213,7 +1221,7 @@ static std::string buildScanTypesList(const Config& cfg, Logger& log) {
 
     if (types.empty()) {
         log.warn("config.ini [decoder]: all sonde types disabled, falling back to scanning all types");
-        types = {"RS41", "DFM9", "M10", "IMET4", "MEISEI", "C34C50", "RD94RD41", "RS92", "LMS6", "MRZ", "MTS01", "CF6GTH", "S1"};
+        types = {"RS41", "DFM9", "M10", "IMET4", "IMET5", "MEISEI", "C34C50", "RD94RD41", "RS92", "LMS6", "MRZ", "MTS01", "CF6GTH", "S1"};
     }
 
     std::string out;
@@ -1408,6 +1416,8 @@ struct Channel {
     TelemetryParser parser;
     bool got_frame = false;
     double scan_snr_db = NAN;
+    bool fixed = false;
+    bool receiving = false;
     std::chrono::steady_clock::time_point started;
     std::chrono::steady_clock::time_point last_frame;
     std::atomic<bool> stop_requested{false};
@@ -1437,7 +1447,10 @@ static void writeChannelsJson(const std::vector<std::unique_ptr<Channel>>& chann
         std::ostringstream freq;
         freq << channels[i]->cfg.frequency_mhz;
         if (i) js << ",";
-        js << "{\"frequency\":\"" << freq.str() << "\",\"decoder\":\"" << decoderLabel(channels[i]->cfg.decoder) << "\"}";
+        js << "{\"frequency\":\"" << freq.str() << "\",\"decoder\":\"" << decoderLabel(channels[i]->cfg.decoder) << "\"";
+        if (channels[i]->fixed) js << ",\"fixed\":true";
+        if (channels[i]->receiving) js << ",\"receiving\":true";
+        js << "}";
     }
     js << "]}\n";
 
@@ -1496,6 +1509,7 @@ static void channelReaderThread(Channel* ch, const Config& base_cfg, Logger& log
         }
         auto frame = ch->parser.parseLine(*line, ch->cfg.frequency_mhz);
         if (!frame) continue;
+        fillMissingVelocity(*frame);
 
         bool first_frame = false;
         {
@@ -1531,13 +1545,91 @@ static void stopChannel(Channel& ch, Logger& log) {
     closeKa9qChannel(ch.cfg, log);
 }
 
+static size_t scanChannelCountLocked(const std::vector<std::unique_ptr<Channel>>& channels) {
+    size_t n = 0;
+    for (const auto& ch : channels) if (!ch->fixed) ++n;
+    return n;
+}
+
+static bool isSupportedDecoderName(const std::string& d) {
+    return d == "rs41" || d == "rs92" || d == "lms6" || d == "dfm" || d == "m10" || d == "m20" ||
+           d == "imet" || d == "imet54" || d == "meisei" || d == "s1" || d == "dropsonde" ||
+           d == "mrz" || d == "mts01" || d == "cf06ht03" || d == "c34c50";
+}
+
+static void applyDecoderChannelSettings(Config& chcfg, const std::string& decoder_name) {
+    if (decoder_name == "s1") {
+        chcfg.sample_rate = 96000;
+        chcfg.ka9q_low_hz = -45000;
+        chcfg.ka9q_high_hz = 45000;
+    }
+    if (decoder_name == "rs41" || decoder_name == "dfm") {
+        chcfg.ka9q_low_hz = -3000;
+        chcfg.ka9q_high_hz = 3000;
+    }
+    if (decoder_name == "m10" || decoder_name == "m20") {
+        chcfg.ka9q_low_hz = -12000;
+        chcfg.ka9q_high_hz = 12000;
+    }
+}
+
+static const RadioBackend* radioForFrequency(const Config& cfg, double mhz) {
+    for (const auto& radio : cfg.radios) {
+        if (mhz >= radio.scan_min_mhz && mhz <= radio.scan_max_mhz) return &radio;
+    }
+    return nullptr;
+}
+
+struct FixedChannelSpec {
+    double mhz = 0.0;
+    std::string decoder;
+};
+
+static std::string fixedDecoderAlias(std::string t) {
+    t = lowerCopy(t);
+    if (t == "ims100" || t == "ims" || t == "imsmeisei" || t == "rs11g") return "meisei";
+    if (t == "windsond" || t == "s1") return "s1";
+    if (t == "c50" || t == "c34" || t == "srsc50" || t == "srs-c50") return "c34c50";
+    if (t == "imet4" || t == "imet1") return "imet";
+    if (t == "imet50") return "imet54";
+    if (t == "mp3" || t == "mp3h1") return "mrz";
+    if (t == "rd41" || t == "rd94") return "dropsonde";
+    return normalizeDecoderName(t);
+}
+
+static std::vector<FixedChannelSpec> loadFixedChannels(const std::string& path, Logger& log) {
+    std::vector<FixedChannelSpec> out;
+    std::ifstream in(path);
+    if (!in) return out;
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto hash = line.find('#');
+        if (hash != std::string::npos) line = line.substr(0, hash);
+        for (char& c : line) if (c == ',' || c == ';' || c == '\t') c = ' ';
+        std::istringstream iss(line);
+        std::string f_tok, d_tok;
+        if (!(iss >> f_tok)) continue;
+        if (!(iss >> d_tok)) continue;
+        double mhz = 0.0;
+        try { mhz = std::stod(f_tok); } catch (...) { continue; }
+        if (!std::isfinite(mhz) || mhz <= 0.0) continue;
+        const std::string d = fixedDecoderAlias(d_tok);
+        if (!isSupportedDecoderName(d)) {
+            log.warn("whitelist: unknown decoder type '" + d_tok + "' for " + f_tok + " MHz, line ignored");
+            continue;
+        }
+        out.push_back(FixedChannelSpec{mhz, d});
+    }
+    return out;
+}
+
 static void scanForChannelsThreaded(const Config& cfg, Logger& log, std::vector<std::unique_ptr<Channel>>& channels,
                                     std::mutex& channels_mutex, Uploader& uploader, UdpSender& udp_sender) {
     size_t active_count = 0;
     std::vector<double> active_mhz;
     {
         std::lock_guard<std::mutex> lock(channels_mutex);
-        active_count = channels.size();
+        active_count = scanChannelCountLocked(channels);
         for (const auto& ch : channels) active_mhz.push_back(ch->cfg.frequency_mhz);
     }
     if (static_cast<int>(active_count) >= cfg.scan_max_channels) return;
@@ -1612,7 +1704,7 @@ static void scanForChannelsThreaded(const Config& cfg, Logger& log, std::vector<
             ++next_idx;
             {
                 std::lock_guard<std::mutex> lock(channels_mutex);
-                if (static_cast<int>(channels.size()) >= cfg.scan_max_channels) return;
+                if (static_cast<int>(scanChannelCountLocked(channels)) >= cfg.scan_max_channels) return;
                 if (frequencyAlreadyActiveLocked(channels, f_mhz, cfg.scan_active_skip_width_khz)) {
                     std::ostringstream msg;
                     msg << "scan skip active peak " << f_mhz << " MHz";
@@ -1661,11 +1753,7 @@ static void scanForChannelsThreaded(const Config& cfg, Logger& log, std::vector<
             if (det) {
                 ++detections;
                 const std::string decoder_name = normalizeDecoderName(det->sonde_type);
-                if (decoder_name != "rs41" && decoder_name != "rs92" && decoder_name != "lms6" && decoder_name != "dfm" && decoder_name != "m10" &&
-                    decoder_name != "m20" && decoder_name != "imet" && decoder_name != "meisei" &&
-                    decoder_name != "s1" && decoder_name != "dropsonde" &&
-                    decoder_name != "mrz" && decoder_name != "mts01" && decoder_name != "cf06ht03" &&
-                    decoder_name != "c34c50") {
+                if (!isSupportedDecoderName(decoder_name)) {
                     std::ostringstream unsupported;
                     unsupported << "scan detected unsupported sonde " << det->sonde_type
                                 << " near " << f_mhz << " MHz";
@@ -1674,7 +1762,7 @@ static void scanForChannelsThreaded(const Config& cfg, Logger& log, std::vector<
                 } else {
                     const double start_freq = det->frequency_mhz;
                     std::lock_guard<std::mutex> lock(channels_mutex);
-                    if (static_cast<int>(channels.size()) < cfg.scan_max_channels &&
+                    if (static_cast<int>(scanChannelCountLocked(channels)) < cfg.scan_max_channels &&
                         !frequencyAlreadyActiveLocked(channels, start_freq, cfg.scan_active_skip_width_khz)) {
                         Config chcfg = cfg;
                         chcfg.frequency_mhz = start_freq;
@@ -1684,26 +1772,7 @@ static void scanForChannelsThreaded(const Config& cfg, Logger& log, std::vector<
                             chcfg.ka9q_pcm = radio->ka9q_pcm;
                         }
 
-                        if (decoder_name == "s1") {
-                            chcfg.sample_rate = 96000;
-                            chcfg.ka9q_low_hz = -45000;
-                            chcfg.ka9q_high_hz = 45000;
-                        }
-
-                        if (decoder_name == "rs41") {
-                            chcfg.ka9q_low_hz = -3000;
-                            chcfg.ka9q_high_hz = 3000;
-                        }
-
-                        if (decoder_name == "dfm") {
-                            chcfg.ka9q_low_hz = -3000;
-                            chcfg.ka9q_high_hz = 3000;
-                        }
-
-                        if (decoder_name == "m10" || decoder_name == "m20") {
-                            chcfg.ka9q_low_hz = -12000;
-                            chcfg.ka9q_high_hz = 12000;
-                        }
+                        applyDecoderChannelSettings(chcfg, decoder_name);
 
                         std::ostringstream hit;
                         hit << "scan detected " << det->sonde_type << " at " << f_mhz << " MHz";
@@ -1820,7 +1889,7 @@ static void scanWorkerThread(const Config& cfg, Logger& log, std::vector<std::un
         size_t active_count = 0;
         {
             std::lock_guard<std::mutex> lock(channels_mutex);
-            active_count = channels.size();
+            active_count = scanChannelCountLocked(channels);
         }
         if (since_scan >= cfg.scan_interval_sec && static_cast<int>(active_count) < cfg.scan_max_channels) {
             scanForChannelsThreaded(cfg, log, channels, channels_mutex, uploader, udp_sender);
@@ -1829,6 +1898,203 @@ static void scanWorkerThread(const Config& cfg, Logger& log, std::vector<std::un
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
     log.info("scan thread stopped");
+}
+
+struct FixedChannelWatch {
+    std::string path;
+    std::filesystem::file_time_type mtime{};
+    bool loaded = false;
+    std::vector<FixedChannelSpec> specs;
+    std::chrono::steady_clock::time_point last_check{};
+    std::vector<std::pair<double, std::chrono::steady_clock::time_point>> retry_after;
+};
+
+static constexpr auto kFixedCheckInterval = std::chrono::seconds(3);
+static constexpr auto kFixedRestartDelay = std::chrono::seconds(10);
+
+static void maintainFixedChannelsLocked(FixedChannelWatch& w, const Config& cfg, Logger& log,
+                                        std::vector<std::unique_ptr<Channel>>& channels,
+                                        Uploader& uploader, UdpSender& udp_sender, bool& channels_changed) {
+    if (w.path.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (w.loaded && now - w.last_check < kFixedCheckInterval) return;
+    w.last_check = now;
+
+    std::error_code ec;
+    const auto mtime = std::filesystem::last_write_time(w.path, ec);
+    if (!ec && (!w.loaded || mtime != w.mtime)) {
+        w.mtime = mtime;
+        w.specs = loadFixedChannels(w.path, log);
+        w.loaded = true;
+        std::ostringstream msg;
+        msg << "whitelist: " << w.specs.size() << " fixed channel(s)";
+        for (const auto& sp : w.specs) msg << " " << sp.mhz << "/" << decoderLabel(sp.decoder);
+        log.info(msg.str());
+    } else if (ec && !w.loaded) {
+        w.loaded = true;
+    }
+
+    const double window_mhz = cfg.scan_active_skip_width_khz / 1000.0;
+
+    for (auto& ch : channels) {
+        if (!ch->fixed) continue;
+        bool wanted = false;
+        for (const auto& sp : w.specs) {
+            if (std::fabs(ch->cfg.frequency_mhz - sp.mhz) <= window_mhz && normalizeDecoderName(ch->cfg.decoder) == sp.decoder) {
+                wanted = true;
+                break;
+            }
+        }
+        if (!wanted) {
+            ch->fixed = false;
+            std::lock_guard<std::mutex> state_lock(ch->state_mutex);
+            ch->started = now;
+            ch->last_frame = now;
+            channels_changed = true;
+        }
+    }
+
+    for (const auto& sp : w.specs) {
+        bool running = false;
+        for (auto it = channels.begin(); it != channels.end();) {
+            Channel& ch = **it;
+            if (std::fabs(ch.cfg.frequency_mhz - sp.mhz) <= window_mhz) {
+                if (normalizeDecoderName(ch.cfg.decoder) == sp.decoder) {
+                    if (!ch.fixed) { ch.fixed = true; channels_changed = true; }
+                    running = true;
+                    ++it;
+                    continue;
+                }
+                stopChannel(ch, log);
+                it = channels.erase(it);
+                channels_changed = true;
+                continue;
+            }
+            ++it;
+        }
+        if (running) continue;
+
+        bool wait = false;
+        for (const auto& ra : w.retry_after) {
+            if (std::fabs(ra.first - sp.mhz) < 1e-6 && now < ra.second) { wait = true; break; }
+        }
+        if (wait) continue;
+
+        Config chcfg = cfg;
+        chcfg.frequency_mhz = sp.mhz;
+        chcfg.decoder = sp.decoder;
+        if (const RadioBackend* radio = radioForFrequency(cfg, sp.mhz)) {
+            chcfg.ka9q_radio = radio->ka9q_radio;
+            chcfg.ka9q_pcm = radio->ka9q_pcm;
+        } else if (!cfg.radios.empty()) {
+            std::ostringstream msg;
+            msg << "whitelist: fixed channel " << sp.mhz << " MHz is outside every configured radio range, using the first radio";
+            log.warn(msg.str());
+        }
+        applyDecoderChannelSettings(chcfg, sp.decoder);
+
+        {
+            std::ostringstream msg;
+            msg << "whitelist: starting fixed channel " << sp.mhz << " MHz " << decoderLabel(sp.decoder);
+            log.info(msg.str());
+        }
+        w.retry_after.erase(std::remove_if(w.retry_after.begin(), w.retry_after.end(),
+                                           [&](const auto& ra) { return std::fabs(ra.first - sp.mhz) < 1e-6; }),
+                            w.retry_after.end());
+        w.retry_after.emplace_back(sp.mhz, now + kFixedRestartDelay);
+        try {
+            auto ch = startChannelWithReader(chcfg, cfg, log, uploader, udp_sender);
+            ch->fixed = true;
+            channels.push_back(std::move(ch));
+            channels_changed = true;
+        } catch (const std::exception& e) {
+            log.warn(std::string("whitelist: could not start fixed channel: ") + e.what());
+        }
+    }
+}
+
+static std::vector<double> readFrequencyFile(const std::string& path) {
+    std::vector<double> out;
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("could not open " + path);
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto hash = line.find('#');
+        if (hash != std::string::npos) line = line.substr(0, hash);
+        for (char& c : line) if (c == ',' || c == ';') c = ' ';
+        std::istringstream iss(line);
+        std::string tok;
+        while (iss >> tok) {
+            try {
+                const double mhz = std::stod(tok);
+                if (std::isfinite(mhz) && mhz > 0.0) out.push_back(mhz);
+            } catch (...) {
+            }
+        }
+    }
+    return out;
+}
+
+static std::vector<double> mergeFrequencies(std::vector<double> base, const std::vector<double>& extra) {
+    for (double mhz : extra) {
+        bool present = false;
+        for (double b : base) if (std::fabs(b - mhz) < 1e-6) { present = true; break; }
+        if (!present) base.push_back(mhz);
+    }
+    return base;
+}
+
+struct BlacklistWatch {
+    std::string path;
+    std::vector<double> base_mhz;
+    std::filesystem::file_time_type mtime{};
+    bool have_mtime = false;
+    std::chrono::steady_clock::time_point last_check{};
+};
+
+static void initBlacklist(BlacklistWatch& w, const Config& cfg) {
+    w.path = resolveRelativeToBaseDir(cfg.scan_blacklist_file);
+    std::vector<double> from_file;
+    if (!w.path.empty()) {
+        try { from_file = readFrequencyFile(w.path); } catch (...) {}
+        std::error_code ec;
+        w.mtime = std::filesystem::last_write_time(w.path, ec);
+        w.have_mtime = !ec;
+    }
+    for (double mhz : cfg.scan_blacklist_mhz) {
+        bool in_file = false;
+        for (double f : from_file) if (std::fabs(f - mhz) < 1e-6) { in_file = true; break; }
+        if (!in_file) w.base_mhz.push_back(mhz);
+    }
+    std::lock_guard<std::mutex> lock(g_blacklist_mutex);
+    g_blacklist_mhz = cfg.scan_blacklist_mhz;
+}
+
+static void reloadBlacklistIfChanged(BlacklistWatch& w, Logger& log) {
+    if (w.path.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - w.last_check < std::chrono::seconds(3)) return;
+    w.last_check = now;
+    std::error_code ec;
+    const auto mtime = std::filesystem::last_write_time(w.path, ec);
+    if (ec) return;
+    if (w.have_mtime && mtime == w.mtime) return;
+    w.mtime = mtime;
+    w.have_mtime = true;
+    std::vector<double> list;
+    try {
+        list = mergeFrequencies(w.base_mhz, readFrequencyFile(w.path));
+    } catch (const std::exception& e) {
+        log.warn(std::string("blacklist: could not read: ") + e.what());
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_blacklist_mutex);
+        g_blacklist_mhz = list;
+    }
+    std::ostringstream msg;
+    msg << "blacklist reloaded: " << list.size() << " frequenc" << (list.size() == 1 ? "y" : "ies");
+    log.info(msg.str());
 }
 
 int main(int argc, char** argv) {
@@ -1904,6 +2170,10 @@ int main(int argc, char** argv) {
 
         std::vector<std::unique_ptr<Channel>> channels;
         std::mutex channels_mutex;
+        FixedChannelWatch fixed_watch;
+        fixed_watch.path = resolveRelativeToBaseDir(cfg.scan_whitelist_file);
+        BlacklistWatch blacklist_watch;
+        initBlacklist(blacklist_watch, cfg);
         std::thread scan_thread;
         std::thread spectrum_thread;
 
@@ -1920,6 +2190,7 @@ int main(int argc, char** argv) {
 
         while (!g_shutdown) {
             followStationPosition(station_watch, args, config_path, uploader, udp_sender, log);
+            reloadBlacklistIfChanged(blacklist_watch, log);
             uploader.maybeSendReceiverPosition();
 
             if (std::chrono::steady_clock::now() - last_log_cleanup >= kSondeLogCleanupInterval) {
@@ -1945,9 +2216,19 @@ int main(int argc, char** argv) {
                         last_frame = ch.last_frame;
                     }
 
+                    {
+                        const auto age_now = std::chrono::steady_clock::now() - last_frame;
+                        const bool receiving_now = got_frame && age_now <= std::chrono::seconds(30);
+                        if (receiving_now != ch.receiving) {
+                            ch.receiving = receiving_now;
+                            channels_changed = true;
+                        }
+                    }
+
                     if (ch.reader_exited.load()) {
-                        log.warn("decoder reader stopped");
+                        log.warn(ch.fixed ? "decoder reader stopped (fixed channel, restarting)" : "decoder reader stopped");
                         remove = true;
+                    } else if (ch.fixed) {
                     } else {
                         auto now = std::chrono::steady_clock::now();
                         auto age = std::chrono::duration_cast<std::chrono::seconds>(now - last_frame).count();
@@ -1966,7 +2247,7 @@ int main(int argc, char** argv) {
                     }
 
                     if (remove) {
-                        if (!got_frame) {
+                        if (!got_frame && !ch.fixed) {
                             const int hold = g_scan_backoff.recordMiss(ch.cfg.frequency_mhz * 1e6, ch.scan_snr_db);
                             if (hold > 0) {
                                 std::ostringstream msg;
@@ -1981,6 +2262,7 @@ int main(int argc, char** argv) {
                         ++it;
                     }
                 }
+                maintainFixedChannelsLocked(fixed_watch, cfg, log, channels, uploader, udp_sender, channels_changed);
                 if (channels_changed) writeChannelsJson(channels, log);
             }
 
