@@ -38,6 +38,7 @@ What this software can do!
 | Meteomodem   | M10                | ✅       | ✅          | ✅       | Not Sent         |
 | Meteomodem   | M20                | ✅       | ✅          | ✅       | ✅        |
 | InterMet     | iMet-4             | ✅       | ✅          | ✅       | ✅               |
+| InterMet     | iMet-54             | ✅       | ✅          | ✅       | ✅               |
 | Meisei       | iMS-100    | ✅       | ✅          | ✅       | ❌               |
 | Meteolabor   | SRS-C50      | ✅       | ✅          | ✅       | ❌               |
 | Windsond     | S1            | ✅       | ✅          | ✅       | ✅               |
