@@ -23,8 +23,6 @@ What this software can do!
 
 <img style="display: inline-block;" height="384" alt="screen1" src="https://github.com/DO2JMG/wsrx/blob/main/image/radar.jpg" />
 
-<img style="display: inline-block;" height="350" alt="screen2" src="https://github.com/user-attachments/assets/70fe3526-ae64-4f2b-879f-f91358f04056" />
-
 <img width="1155" height="663" alt="screen" src="https://github.com/user-attachments/assets/b63f458a-c236-4edd-b573-82482765a05c" />
 
 <p>&nbsp;</p>
