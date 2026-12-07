@@ -37,6 +37,42 @@ static volatile sig_atomic_t g_stop = 0;
 
 static void on_signal(int) { g_stop = 1; }
 
+static std::string format_local_time(std::time_t t) {
+    std::tm out{};
+    localtime_r(&t, &out);
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%d.%m.%Y %H:%M:%S", &out);
+    return buf;
+}
+
+static std::string format_sonde_time(const std::string &raw, std::time_t received_utc = 0) {
+    int Y, M, D, h, m;
+    double sec;
+
+    if (std::sscanf(raw.c_str(), "%4d-%2d-%2dT%2d:%2d:%lf", &Y, &M, &D, &h, &m, &sec) == 6) {
+        std::tm tm{};
+        tm.tm_year = Y - 1900; tm.tm_mon = M - 1; tm.tm_mday = D;
+        tm.tm_hour = h; tm.tm_min = m; tm.tm_sec = static_cast<int>(sec);
+        return format_local_time(timegm(&tm));
+    }
+
+    if (std::sscanf(raw.c_str(), "%2d:%2d:%lf", &h, &m, &sec) == 3) {
+        if (received_utc > 0) {
+            std::tm day{};
+            gmtime_r(&received_utc, &day);
+            day.tm_hour = h; day.tm_min = m; day.tm_sec = static_cast<int>(sec);
+            std::time_t t = timegm(&day);
+            if (t - received_utc > 12 * 3600) t -= 86400;
+            else if (received_utc - t > 12 * 3600) t += 86400;
+            return format_local_time(t);
+        }
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", h, m, static_cast<int>(sec));
+        return buf;
+    }
+    return raw;
+}
+
 static std::string dirname_of(const std::string &path) {
     size_t pos = path.find_last_of('/');
     if (pos == std::string::npos) return ".";
@@ -218,8 +254,8 @@ static constexpr size_t kFollowHeadBytes = 64;
 struct FileFollower {
     dev_t dev = 0;
     ino_t ino = 0;
-    off_t offset = 0;  
-    std::string head;   
+    off_t offset = 0;
+    std::string head;
 };
 
 template <typename ResetFn, typename LineFn>
@@ -469,8 +505,34 @@ static std::string get_header(const std::string &request, const std::string &hea
     return "";
 }
 
+static void current_auth(const App &app, std::string &user, std::string &pass) {
+    static std::mutex mtx;
+    static time_t cached_mtime = 0;
+    static bool cached = false;
+    static std::string c_user, c_pass;
+    std::lock_guard<std::mutex> lock(mtx);
+    struct stat st {};
+    if (stat(app.config_file.c_str(), &st) == 0) {
+        if (!cached || st.st_mtime != cached_mtime) {
+            const std::string ini_text = read_file(app.config_file, 256 * 1024);
+            c_user = ini_value(ini_text, "web_auth_user");
+            c_pass = ini_value(ini_text, "web_auth_password");
+            cached_mtime = st.st_mtime;
+            cached = true;
+        }
+    } else if (!cached) {
+        c_user = app.web_auth_user;
+        c_pass = app.web_auth_pass;
+        cached = true;
+    }
+    user = c_user;
+    pass = c_pass;
+}
+
 static bool check_auth(const App &app, const std::string &request) {
-    if (app.web_auth_user.empty()) return true;
+    std::string auth_user, auth_pass;
+    current_auth(app, auth_user, auth_pass);
+    if (auth_user.empty()) return true;
     std::string auth_header = get_header(request, "Authorization");
     const std::string prefix = "Basic ";
     if (auth_header.compare(0, prefix.size(), prefix) != 0) return false;
@@ -479,7 +541,7 @@ static bool check_auth(const App &app, const std::string &request) {
     if (colon == std::string::npos) return false;
     std::string user = decoded.substr(0, colon);
     std::string pass = decoded.substr(colon + 1);
-    return user == app.web_auth_user && pass == app.web_auth_pass;
+    return user == auth_user && pass == auth_pass;
 }
 
 static void send_unauthorized(int fd) {
@@ -520,8 +582,6 @@ static std::string tail_lines(const std::string &text, int lines) {
     }
     return text;
 }
-
-
 
 struct CpuTimes {
     unsigned long long idle = 0;
@@ -939,7 +999,6 @@ private:
     }
 };
 
-
 static bool is_running_wsrx(long pid) {
     if (pid <= 0) return false;
     std::ifstream f("/proc/" + std::to_string(pid) + "/comm");
@@ -948,7 +1007,7 @@ static bool is_running_wsrx(long pid) {
     return comm == "wsrx";
 }
 
-static std::string active_channels_json(const App &app) {
+static std::string active_channels_json(const App &app, bool details = false) {
     const std::string body = read_file_full(app.base_dir + "/data/channels.json", 256 * 1024);
     if (body.empty()) return "[]";
     JsonParser parser(body);
@@ -967,7 +1026,17 @@ static std::string active_channels_json(const App &app) {
         if (!freq || !freq->isString()) continue;
         if (!first) js << ",";
         first = false;
-        js << "\"" << json_escape(freq->str) << "\"";
+        if (!details) {
+            js << "\"" << json_escape(freq->str) << "\"";
+            continue;
+        }
+        const JsonValue *dec = ch.get("decoder");
+        const JsonValue *fixed = ch.get("fixed");
+        const JsonValue *recv = ch.get("receiving");
+        js << "{\"frequency\":\"" << json_escape(freq->str) << "\""
+           << ",\"decoder\":\"" << json_escape(dec && dec->isString() ? dec->str : "") << "\""
+           << ",\"fixed\":" << (fixed && fixed->type == JsonValue::Type::Bool && fixed->b ? "true" : "false")
+           << ",\"receiving\":" << (recv && recv->type == JsonValue::Type::Bool && recv->b ? "true" : "false") << "}";
     }
     js << "]";
     return js.str();
@@ -981,13 +1050,15 @@ struct SondeFrame {
     std::string datetime;
 };
 
-static constexpr size_t kTailFrames = 6;  
+static constexpr size_t kTailFrames = 6;
 
 struct SondeLogSummary {
     std::string type;
     bool type_is_subtype = false;
+    bool subtype_specific = false;
     std::string first_time;
     std::string last_time;
+    std::string last_time_raw;
     double first_alt = std::numeric_limits<double>::quiet_NaN();
     double last_alt = std::numeric_limits<double>::quiet_NaN();
     double last_lat = std::numeric_limits<double>::quiet_NaN();
@@ -997,8 +1068,8 @@ struct SondeLogSummary {
     double last_vel_v = std::numeric_limits<double>::quiet_NaN();
     long frames = 0;
     bool first_valid = true;
-    std::string track_json;       
-    std::deque<SondeFrame> tail;  
+    std::string track_json;
+    std::deque<SondeFrame> tail;
 };
 
 struct CachedSondeLog {
@@ -1017,12 +1088,21 @@ static bool looksLikeSondeSubtypeName(const std::string& s) {
     return false;
 }
 
+static bool isGenericSubtype(const std::string &subtype, const std::string &line) {
+    auto t = extract_json_string(line, "type");
+    return t && *t == subtype;
+}
+
 static void sonde_summary_add_line(SondeLogSummary &s, const std::string &line) {
     if (line.find('{') == std::string::npos) return;
     s.frames++;
     if (auto t = extract_json_string(line, "subtype"); t && looksLikeSondeSubtypeName(*t)) {
-        s.type = *t;
-        s.type_is_subtype = true;
+        const bool generic = isGenericSubtype(*t, line);
+        if (!generic || !s.subtype_specific) {
+            s.type = *t;
+            s.type_is_subtype = true;
+            if (!generic) s.subtype_specific = true;
+        }
     } else if (!s.type_is_subtype && s.type.empty()) {
         if (auto t2 = extract_json_string(line, "type")) s.type = *t2;
     }
@@ -1044,7 +1124,12 @@ static void sonde_summary_add_line(SondeLogSummary &s, const std::string &line) 
         s.first_valid = false;
     }
     if (alt) s.last_alt = *alt;
-    if (dt) s.last_time = *dt;
+
+    if (dt) {
+        s.last_time_raw = *dt;
+        s.last_time = format_sonde_time(*dt);
+    }
+
     if (lat) s.last_lat = *lat;
     if (lon) s.last_lon = *lon;
     if (freq) s.frequency_mhz = *freq;
@@ -1471,7 +1556,7 @@ static std::string radiosondes_json(const App &app, long long max_age_sec, bool 
             js << "null";
         }
         js << ",\"first_time\":\"" << json_escape(it.first_time) << "\"";
-        js << ",\"last_time\":\"" << json_escape(it.last_time) << "\"";
+        js << ",\"last_time\":\"" << json_escape(format_sonde_time(it.last_time_raw, item.modified)) << "\"";
         js << ",\"modified\":" << static_cast<long long>(item.modified);
         js << ",\"launchsite\":";
         if (std::isfinite(it.last_lat) && std::isfinite(it.last_lon)) {
@@ -1543,17 +1628,23 @@ static std::string radiosonde_detail_json(const App &app, const std::string &ser
     std::map<std::string, double> num_fields;
     static const std::vector<std::string> string_keys = {
         "type", "subtype", "id", "serial", "datetime", "time", "aux", "ref_datetime", "ref_position",
-        "rs41_mainboard"
+        "rs41_mainboard", "rs41_mainboard_serial", "rs41_pressure_serial"
     };
     static const std::vector<std::string> number_keys = {
         "frame", "lat", "lon", "alt", "altitude", "vel_h", "heading", "vel_v", "sats", "sat",
-        "bt", "batt", "temp", "humidity", "pressure", "burstkilltimer",
-        "wsrx_frequency", "rs41_mainboard_fw", "tx_power_raw"
+        "bt", "batt", "temp", "humidity", "pressure", "burstkilltimer", "killtimer",
+        "wsrx_frequency", "rs41_mainboard_fw", "tx_power_raw", "cpu_temp", "batt_capacity",
+        "radio_temp", "launch_alt", "flightmode_height", "power_level", "sw_resets",
+        "ubx_discarded", "ubx_missing", "sonde_status",
+        "status_0B", "ref_temp", "error_log", "heating_pwm", "batt_capacity_fresh", "batt_capacity_low"
     };
     bool encrypted = false;
     bool saw_encrypted = false;
+    std::string best_subtype;
+    bool best_subtype_specific = false;
 
     double first_alt = std::numeric_limits<double>::quiet_NaN();
+    double first_lat = std::numeric_limits<double>::quiet_NaN();
     std::string first_time;
     long frames = 0;
     bool first_valid = true;
@@ -1566,6 +1657,13 @@ static std::string radiosonde_detail_json(const App &app, const std::string &ser
 
         for (const auto &k : string_keys) {
             if (auto v = extract_json_string(line, k)) str_fields[k] = *v;
+        }
+        if (auto st = extract_json_string(line, "subtype"); st && looksLikeSondeSubtypeName(*st)) {
+            const bool generic = isGenericSubtype(*st, line);
+            if (!generic || !best_subtype_specific) {
+                best_subtype = *st;
+                if (!generic) best_subtype_specific = true;
+            }
         }
         for (const auto &k : number_keys) {
             if (auto v = extract_json_number(line, k)) num_fields[k] = *v;
@@ -1585,6 +1683,9 @@ static std::string radiosonde_detail_json(const App &app, const std::string &ser
             if (dt) first_time = *dt;
             first_valid = false;
         }
+        if (!std::isfinite(first_lat)) {
+            if (auto la = extract_json_number(line, "lat"); la && *la != 0.0) first_lat = *la;
+        }
     }
 
     if (frames == 0) {
@@ -1599,7 +1700,7 @@ static std::string radiosonde_detail_json(const App &app, const std::string &ser
         modified = std::chrono::system_clock::to_time_t(sctp);
     }
 
-    std::string display_type = str_fields.count("subtype") ? str_fields["subtype"]
+    std::string display_type = !best_subtype.empty() ? best_subtype
                               : (str_fields.count("type") ? str_fields["type"] : "");
     std::string display_serial = str_fields.count("id") ? str_fields["id"]
                                 : (str_fields.count("serial") ? str_fields["serial"] : serial);
@@ -1613,6 +1714,8 @@ static std::string radiosonde_detail_json(const App &app, const std::string &ser
     js << ",\"first_time\":\"" << json_escape(first_time) << "\"";
     js << ",\"first_altitude\":";
     if (std::isfinite(first_alt)) js << std::fixed << std::setprecision(1) << first_alt; else js << "null";
+    js << ",\"first_latitude\":";
+    if (std::isfinite(first_lat)) js << std::fixed << std::setprecision(6) << first_lat; else js << "null";
     if (saw_encrypted) js << ",\"encrypted\":" << (encrypted ? "true" : "false");
 
     for (const auto &k : string_keys) {
@@ -1759,7 +1862,8 @@ static void handle_client(int fd, const App &app) {
            << ",\"base_dir\":\"" << json_escape(app.base_dir) << "\""
            << ",\"web_dir\":\"" << json_escape(app.web_dir) << "\""
            << ",\"raw\":\"" << json_escape(raw) << "\""
-           << ",\"channels\":" << active_channels_json(app) << "}";
+           << ",\"channels\":" << active_channels_json(app)
+           << ",\"channel_details\":" << active_channels_json(app, true) << "}";
         send_response(fd, 200, "application/json", js.str());
     } else if (path == "/api/log") {
         int lines = 300;
