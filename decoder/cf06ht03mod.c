@@ -1,5 +1,3 @@
-
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,8 +12,6 @@
   #include "version_jsn.h"
 #endif
 
-
-
 #include "demod_mod.h"
 
 #ifdef INCLUDESTATIC
@@ -23,7 +19,6 @@
 #else
     #include "bch_ecc_mod.h"
 #endif
-
 
 typedef struct {
     i8_t vbs;
@@ -35,7 +30,6 @@ typedef struct {
     i8_t jsn;
     i8_t slt;
 } option_t;
-
 
 #define BAUD_RATE   2400
 
@@ -56,7 +50,6 @@ typedef struct {
 static char cf06ht03_header[] = "01010101""01010101""01010101""01010101""01010101"
                                 "10110100""00101011""11000110";
 
-
 typedef struct {
     int frnr;
     ui32_t sn;
@@ -72,10 +65,32 @@ typedef struct {
     int jsn_freq;
     option_t option;
     RS_t RS;
+    ui32_t sn_confirmed;
+    int    sn_have_confirmed;
+    ui32_t sn_cand;
+    int    sn_cand_cnt;
+    int    sn_confirm_n;
+    int    sn_init;
 } gpx_t;
 
-static RS_t RS_CF06 = { .N=255, .t=3, .R=6, .K=249, .b=1, .p=1, 1, {0}, {0} };
+static int sn_check(gpx_t *gpx) {
+    if (gpx->sn_confirm_n <= 1) return 1;
+    if (gpx->sn_have_confirmed && gpx->sn == gpx->sn_confirmed) {
+        gpx->sn_cand_cnt = 0;
+        return 1;
+    }
+    if (gpx->sn_cand_cnt > 0 && gpx->sn == gpx->sn_cand) gpx->sn_cand_cnt++;
+    else { gpx->sn_cand = gpx->sn; gpx->sn_cand_cnt = 1; }
+    if (gpx->sn_cand_cnt >= gpx->sn_confirm_n) {
+        gpx->sn_confirmed = gpx->sn;
+        gpx->sn_have_confirmed = 1;
+        gpx->sn_cand_cnt = 0;
+        return 1;
+    }
+    return 0;
+}
 
+static RS_t RS_CF06 = { .N=255, .t=3, .R=6, .K=249, .b=1, .p=1, 1, {0}, {0} };
 
 static ui32_t crc16(ui8_t bytes[], int len) {
     ui32_t crc16poly = 0x1021;
@@ -226,7 +241,6 @@ static int print_cf06(gpx_t *gpx) {
         ival = (int)val;
         gpx->alt = ival / 1e3;
 
-
         val16 = 0;
         for (j = 0; j < 2; j++) val16 |= gpx->frame_bytes[OFS+27+j] << (8*j);
         vE = val16/100.0f;
@@ -243,11 +257,9 @@ static int print_cf06(gpx_t *gpx) {
         gpx->vD = vD;
         gpx->vV = vU;
 
-
         gpx->T = -273.15f;
         gpx->RH = -1.0f;
         gpx->P = -1.0f;
-
 
         if (!gpx->option.raw)
         {
@@ -334,14 +346,18 @@ static int print_ht03(gpx_t *gpx) {
         float vN, vE, vU, vH, vD;
 
         sn = 0;
-        for (j = 0; j < 4; j++) sn |= gpx->frame_bytes[OFS+7+j] << (8*(3-j));
+        for (j = 0; j < 4; j++) sn |= (ui32_t)gpx->frame_bytes[OFS+7+j] << (8*(3-j));
+        gpx->sn_init = (sn >> 31) & 1;
+        sn &= 0x7FFFFFFF;
         gpx->sn = sn;
         sprintf(gpx->id, "%08X", gpx->sn);
+        for (j = 0; j < 8; j++) {
+            if (((sn >> (4*j)) & 0xF) > 9) { crc_ok = 0; break; }
+        }
 
         gpx->std = gpx->frame_bytes[OFS+12] & 0x1F;
         gpx->min = gpx->frame_bytes[OFS+13] & 0x3F;
         gpx->sek = (gpx->frame_bytes[OFS+14] | (gpx->frame_bytes[OFS+13] & 0xC0) << 2) / 10.0f;
-
 
         fval = (float*)(gpx->frame_bytes+OFS+16);
         gpx->lon = *fval * 180.0 / M_PI;
@@ -381,15 +397,13 @@ static int print_ht03(gpx_t *gpx) {
         for (j = 0; j < 3; j++) val |= gpx->frame_bytes[OFS+90+j] << (8*j);
         gpx->P = val/100.0f;
 
-
         val = 0;
         for (j = 0; j < 2; j++) val |= gpx->frame_bytes[OFS+97+j] << (8*(1-j));
         gpx->frnr = val;
 
-
         if (!gpx->option.raw)
         {
-            printf(" (%08X) ", gpx->sn);
+            printf(" (%08X)%s ", gpx->sn, gpx->sn_init ? "[INIT]" : "");
             printf(" ");
             printf("%02d:%02d:%04.1f ", gpx->std, gpx->min, gpx->sek);
             printf(" ");
@@ -464,6 +478,8 @@ static int print_frame(gpx_t *gpx, int len_bytes, int b2B) {
     }
 
     if (frm_ok && gpx->frnr == 0 && gpx->sn == 0) frm_ok = 0;
+    if (frm_ok && rs_typ == HT03 && gpx->sn_init) frm_ok = 0;
+    if (frm_ok && !sn_check(gpx)) frm_ok = 0;
     if (gpx->option.jsn && frm_ok) {
         char *ver_jsn = NULL;
         printf("{ \"type\": \"%s\"", rs_str);
@@ -530,15 +546,14 @@ int main(int argc, char **argv) {
     pcm_t pcm = {0};
     dsp_t dsp = {0};
     gpx_t gpx = {0};
+    gpx.sn_confirm_n = 0;
     hdb_t hdb = {0};
     hsbit_t hsbit, hsbit1;
-
 
 #ifdef CYGWIN
     _setmode(fileno(stdin), _O_BINARY);
 #endif
     setbuf(stdout, NULL);
-
 
     fpname = argv[0];
     ++argv;
@@ -566,6 +581,11 @@ int main(int argc, char **argv) {
         }
         else if   (strcmp(*argv, "--ecc" ) == 0) { gpx.option.ecc = 1; }
         else if   (strcmp(*argv, "--ecc2") == 0) { gpx.option.ecc = 2; }
+        else if   (strcmp(*argv, "--snconf") == 0) {
+            ++argv;
+            if (*argv) gpx.sn_confirm_n = atoi(*argv);
+            else return -1;
+        }
         else if   (strcmp(*argv, "--auto") == 0) { gpx.option.aut = 1; }
         else if   (strcmp(*argv, "--bin") == 0) { option_bin = 1; }
         else if   (strcmp(*argv, "--softin") == 0)  { option_softin = 1; }
@@ -644,13 +664,13 @@ int main(int argc, char **argv) {
     if (dsp.opt_iq != 5) dsp.opt_nolut = 0;
 
     gpx.RS = RS_CF06;
+    if (gpx.sn_confirm_n == 0) gpx.sn_confirm_n = 3;
     gpx.RS.GF = GF256RS;
     rs_init_RS(&gpx.RS);
 
     memcpy(gpx.frame_bits, cf06ht03_header, sizeof(cf06ht03_header));
 
     if (cfreq > 0) gpx.jsn_freq = (cfreq+500)/1000;
-
 
     #ifdef EXT_FSK
     if (!option_bin && !option_softin) {
@@ -707,7 +727,6 @@ int main(int argc, char **argv) {
             if ( dsp.sps < 8 ) {
                 fprintf(stderr, "note: sample rate low (%.1f sps)\n", dsp.sps);
             }
-
 
             k = init_buffers(&dsp);
             if ( k < 0 ) {
@@ -839,4 +858,3 @@ int main(int argc, char **argv) {
 
     return 0;
 }
-

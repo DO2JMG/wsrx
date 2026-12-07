@@ -1,4 +1,3 @@
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +19,6 @@
 #else
     #include "bch_ecc_mod.h"
 #endif
-
 
 typedef struct {
     i8_t vbs;
@@ -48,7 +46,6 @@ typedef struct {
 } rscfg_t;
 
 static rscfg_t cfg_rs41 = { 41, (320-56)/2, 56, 8, 8, 320};
-
 
 #define NDATA_LEN 320
 #define XDATA_LEN 198
@@ -113,11 +110,30 @@ typedef struct {
     float batt;
     int txpower;
     ui8_t txpower_valid;
+    ui16_t status0D;
+    ui8_t  status0D_valid;
+    ui16_t status0B;
+    int    ref_temp;
+    ui16_t error_log;
+    ui16_t heat_pwm;
+    ui16_t conf_batcap_fresh;
+    ui8_t  conf_batcap_low;
+    ui8_t  conf_02_valid;
     ui16_t conf_fw;
     ui16_t conf_kt;
     ui16_t conf_bt;
     ui16_t conf_cd;
     ui8_t  conf_bk;
+    ui8_t  conf_32_valid;
+    int    conf_launch_alt;
+    ui16_t conf_fm_height;
+    ui8_t  conf_pwr_level;
+    ui8_t  conf_sw_resets;
+    int    conf_cpu_t;
+    int    conf_radio_t;
+    ui16_t conf_batcap;
+    ui8_t  conf_ubx_disc;
+    ui8_t  conf_ubx_miss;
     char rstyp[10];
     char rstmp[10];
     char rsm[10];
@@ -127,7 +143,6 @@ typedef struct {
     RS_t RS;
     ecdat_t ecdat;
 } gpx_t;
-
 
 #define BITS    8
 #define HEADLEN 64
@@ -146,7 +161,6 @@ static ui8_t mask[MASK_LEN] = { 0x96, 0x83, 0x3E, 0x51, 0xB1, 0x49, 0x08, 0x98,
                                 0x93, 0x7C, 0x30, 0x63, 0xF5, 0x10, 0x2E, 0x61,
                                 0xD0, 0xBC, 0xB4, 0xB6, 0x06, 0xAA, 0xF4, 0x23,
                                 0x78, 0x6E, 0x3B, 0xAE, 0xBF, 0x7B, 0x4C, 0xC1};
-
 
 #define BAUD_RATE 4800
 
@@ -180,7 +194,6 @@ static int bits2byte(char bits[]) {
     return byteval;
 }
 
-
 static ui32_t u4(ui8_t *bytes) {
     ui32_t val = 0;
     memcpy(&val, bytes, 4);
@@ -211,12 +224,10 @@ static int i2(ui8_t *bytes) {
     return val;
 }
 
-
 static int crc16(ui8_t data[], int len) {
     int crc16poly = 0x1021;
     int rem = 0xFFFF, i, j;
     int byte;
-
 
     for (i = 0; i < len; i++) {
         byte = data[i];
@@ -247,8 +258,6 @@ static int check_CRC(gpx_t *gpx, ui32_t pos, ui32_t pck) {
     else return 0;
 }
 
-
-
 #define crc_FRAME      (1<<0)
 #define xor_FRAME      0x1713
 #define pck_FRAME      0x7928
@@ -257,6 +266,11 @@ static int check_CRC(gpx_t *gpx, ui32_t pos, ui32_t pck) {
 #define pos_BattVolts   0x045
 #define pos_SondeID     0x03D
 #define pos_TXpower     0x050
+#define pos_Status0B    0x046
+#define pos_Status0D    0x048
+#define pos_RefTemp     0x04B
+#define pos_ErrorLog    0x04C
+#define pos_HeatPWM     0x04E
 #define pos_CPUtemp     0x04B
 #define pos_CalData     0x052
 #define pos_Calfreq     0x055
@@ -314,7 +328,6 @@ static int check_CRC(gpx_t *gpx, ui32_t pos, ui32_t pck) {
 #define pck_8226_POSDATETIME  0x8226
 #define pck_8329_SATS         0x8329
 
-
 static int frametype(gpx_t *gpx) {
     int i;
     ui8_t b = gpx->frame[pos_FRAME-1];
@@ -363,6 +376,18 @@ static int get_BattVolts(gpx_t *gpx, int ofs) {
     return 0;
 }
 
+static int get_Status0D(gpx_t *gpx, int crc, int ofs) {
+    if (crc == 0) {
+        gpx->status0D  = gpx->frame[pos_Status0D+ofs] | (gpx->frame[pos_Status0D+ofs+1] << 8);
+        gpx->status0B  = gpx->frame[pos_Status0B+ofs] | (gpx->frame[pos_Status0B+ofs+1] << 8);
+        gpx->ref_temp  = (int)(signed char)gpx->frame[pos_RefTemp+ofs];
+        gpx->error_log = gpx->frame[pos_ErrorLog+ofs] | (gpx->frame[pos_ErrorLog+ofs+1] << 8);
+        gpx->heat_pwm  = gpx->frame[pos_HeatPWM+ofs] | (gpx->frame[pos_HeatPWM+ofs+1] << 8);
+        gpx->status0D_valid = 1;
+    }
+    return 0;
+}
+
 static int get_TXpower(gpx_t *gpx, int ofs) {
     gpx->txpower = gpx->frame[pos_TXpower+ofs];
     gpx->txpower_valid = 1;
@@ -393,6 +418,9 @@ static int get_SondeID(gpx_t *gpx, int crc, int ofs) {
             gpx->conf_bk = 0;
             gpx->conf_cd = -1;
             gpx->conf_kt = -1;
+            gpx->conf_32_valid = 0;
+            gpx->status0D_valid = 0;
+            gpx->conf_02_valid = 0;
             gpx->jahr = 0; gpx->monat = 0; gpx->tag = 0;
             gpx->std = 0; gpx->min = 0; gpx->sek = 0.0;
             gpx->week = 0;
@@ -417,6 +445,19 @@ static int get_SondeID(gpx_t *gpx, int crc, int ofs) {
     return 0;
 }
 
+static int subframe_str(const ui8_t *calibytes, int addr, int maxlen, char *out) {
+    int n = 0, i;
+    for (i = 0; i < maxlen; i++) {
+        ui8_t c = calibytes[addr + i];
+        if (c == 0x00) break;
+        if (c < 0x20 || c >= 0x7F) { out[0] = '\0'; return 0; }
+        out[n++] = (char)c;
+    }
+    while (n > 0 && out[n-1] == ' ') n--;
+    out[n] = '\0';
+    return n;
+}
+
 static int get_FrameConf(gpx_t *gpx, int ofs) {
     int crc, err;
     ui8_t calfr;
@@ -430,6 +471,7 @@ static int get_FrameConf(gpx_t *gpx, int ofs) {
     err |= get_FrameNb(gpx, crc, ofs);
     err |= get_BattVolts(gpx, ofs);
     err |= get_TXpower(gpx, ofs);
+    get_Status0D(gpx, crc, ofs);
 
     if (crc == 0) {
         calfr = gpx->frame[pos_CalData+ofs];
@@ -486,7 +528,6 @@ static int get_CalData(gpx_t *gpx) {
     memcpy(gpx->ptu_calT2+0, gpx->calibytes+305, 4);
     memcpy(gpx->ptu_calT2+1, gpx->calibytes+309, 4);
     memcpy(gpx->ptu_calT2+2, gpx->calibytes+313, 4);
-
 
     memcpy(&(gpx->ptu_Cf1), gpx->calibytes+69, 4);
     memcpy(&(gpx->ptu_Cf2), gpx->calibytes+73, 4);
@@ -549,7 +590,6 @@ static float get_RHemp(gpx_t *gpx, ui32_t f, ui32_t f1, ui32_t f2, float T) {
 
 static float vaporSatP(float Tc) {
     double T = Tc + 273.15;
-
 
     double p = expf(-5800.2206 / T
                     +1.3914993
@@ -755,7 +795,6 @@ static int get_PTU(gpx_t *gpx, int ofs, int pck, int valid_alt) {
         }
         gpx->RH2 = RH2;
 
-
         if (gpx->option.vbs == 4 && (gpx->crc & (crc_PTU | crc_GPS3))==0)
         {
             printf("  h: %8.2f   # ", gpx->alt);
@@ -789,7 +828,6 @@ static int get_PTU(gpx_t *gpx, int ofs, int pck, int valid_alt) {
 
     return err;
 }
-
 
 static int get_GPSweek(gpx_t *gpx, int ofs) {
     int i;
@@ -911,7 +949,6 @@ static int get_ECEFkoord(gpx_t *gpx, int pos_ecef) {
     double phi, lam, dir;
     double vN; double vE; double vU;
 
-
     for (k = 0; k < 3; k++) {
 
         for (i = 0; i < 4; i++) {
@@ -930,13 +967,11 @@ static int get_ECEFkoord(gpx_t *gpx, int pos_ecef) {
 
     }
 
-
     ecef2elli(X, &lat, &lon, &alt);
     gpx->lat = lat;
     gpx->lon = lon;
     gpx->alt = alt;
     if ((alt < -1000) || (alt > 80000)) return -3;
-
 
     phi = lat*M_PI/180.0;
     lam = lon*M_PI/180.0;
@@ -998,7 +1033,6 @@ static int get_posdatetime(gpx_t *gpx, int pos_posdatetime) {
     if (gpx->frame[pos_posdatetime+27] < 100) gpx->sek += gpx->frame[pos_posdatetime+27]/100.0;
     gpx->isUTC = 1;
 
-
     return err;
 }
 
@@ -1012,7 +1046,6 @@ static int get_gnssSVs(gpx_t *gpx, int pos_gnss2) {
     err = check_CRC(gpx, pos_gnss2, pck_8329_SATS);
 
     if (!err) {
-
 
         int cntSV168 = 0;
         for (int j = 0; j < 21; j++) {
@@ -1039,7 +1072,6 @@ static int get_gnssSVs(gpx_t *gpx, int pos_gnss2) {
             gpx->gnss_sv[2*j+1].status = b1; if (b1) cntSVstatus++;
         }
         gpx->gnss_nSVstatus = cntSVstatus;
-
 
         gpx->numSV = gpx->gnss_nSVstatus;
     }
@@ -1085,7 +1117,6 @@ static int prn_gnss_sat2(gpx_t *gpx) {
 
     return 0;
 }
-
 
 static int hex2uint(char *str, int nibs) {
     int i;
@@ -1367,13 +1398,14 @@ static int get_Calconf(gpx_t *gpx, int out, int ofs) {
             if (out && gpx->option.vbs && kt != 0xFFFF ) fprintf(stdout, ": kt %.1fmin ", kt/60.0);
             gpx->conf_bk = bk;
             gpx->conf_kt = kt;
+            gpx->conf_batcap_low   = gpx->frame[pos_CalData+ofs+1+0x2];
+            gpx->conf_batcap_fresh = gpx->frame[pos_CalData+ofs+1+0xE] | (gpx->frame[pos_CalData+ofs+1+0xF] << 8);
+            gpx->conf_02_valid = 1;
         }
 
         if (calfr == 0x31) {
             ui16_t bt = gpx->frame[pos_CalData+ofs+7] + (gpx->frame[pos_CalData+ofs+8] << 8);
-            if (out  && bt != 0x0000 &&
-                    (gpx->option.vbs == 3  ||  gpx->option.vbs && gpx->conf_bk)
-               ) fprintf(stdout, ": bt %.1fmin ", bt/60.0);
+            if (out && gpx->option.vbs && bt != 0x0000) fprintf(stdout, ": bt %.1fmin ", bt/60.0);
             gpx->conf_bt = bt;
         }
 
@@ -1383,6 +1415,29 @@ static int get_Calconf(gpx_t *gpx, int out, int ofs) {
                     (gpx->option.vbs == 3  ||  gpx->option.vbs && (gpx->conf_bk || gpx->conf_kt != 0xFFFF))
                ) fprintf(stdout, ": cd %.1fmin ", cd/60.0);
             gpx->conf_cd = cd;
+
+            {
+                const ui8_t *sf = gpx->frame + pos_CalData + ofs + 1;
+                gpx->conf_launch_alt = (int)(short)(sf[0x2] | (sf[0x3] << 8));
+                gpx->conf_fm_height  = sf[0x4] | (sf[0x5] << 8);
+                gpx->conf_pwr_level  = sf[0x6];
+                gpx->conf_sw_resets  = sf[0x7];
+                gpx->conf_cpu_t      = (int)(signed char)sf[0x8];
+                gpx->conf_radio_t    = (int)(signed char)sf[0x9];
+                gpx->conf_batcap     = sf[0xA] | (sf[0xB] << 8);
+                gpx->conf_ubx_disc   = sf[0xC];
+                gpx->conf_ubx_miss   = sf[0xD];
+                gpx->conf_32_valid   = 1;
+            }
+            if (out && gpx->option.vbs) {
+                fprintf(stdout, ": CPU %ddegC  Si4032 %ddegC  batcap %u ",
+                        gpx->conf_cpu_t, gpx->conf_radio_t, gpx->conf_batcap);
+                if (gpx->option.vbs > 1) {
+                    fprintf(stdout, ": launch %dm  fm %um  pwr %u  resets %u  ubx disc %u miss %u ",
+                            gpx->conf_launch_alt, gpx->conf_fm_height, gpx->conf_pwr_level,
+                            gpx->conf_sw_resets, gpx->conf_ubx_disc, gpx->conf_ubx_miss);
+                }
+            }
         }
 
         if (calfr == 0x21) {
@@ -1425,7 +1480,6 @@ static int get_Calconf(gpx_t *gpx, int out, int ofs) {
 
     return 0;
 }
-
 
 static int set_bytes(gpx_t *gpx, int pos, ui8_t *src, int len, int subcw, int *pset) {
     int rem = 0;
@@ -1475,7 +1529,6 @@ static int rs41_ecc(gpx_t *gpx, int frmlen) {
     int frmset[FRAME_LEN];
     int setcnt = 0;
 
-
     memset(cw1, 0, rs_N);
     memset(cw2, 0, rs_N);
 
@@ -1484,7 +1537,6 @@ static int rs41_ecc(gpx_t *gpx, int frmlen) {
 
     for (i = frmlen; i < FRAME_LEN; i++) gpx->frame[i] = 0;
 
-
     for (i = 0; i < rs_R; i++) cw1[i] = gpx->frame[cfg_rs41.parpos+i     ];
     for (i = 0; i < rs_R; i++) cw2[i] = gpx->frame[cfg_rs41.parpos+i+rs_R];
     for (i = 0; i < rs_K; i++) cw1[rs_R+i] = gpx->frame[cfg_rs41.msgpos+2*i  ];
@@ -1492,7 +1544,6 @@ static int rs41_ecc(gpx_t *gpx, int frmlen) {
 
     errors1 = rs_decode(&gpx->RS, cw1, err_pos1, err_val1);
     errors2 = rs_decode(&gpx->RS, cw2, err_pos2, err_val2);
-
 
     if (gpx->option.ecc >= 2 && (errors1 < 0 || errors2 < 0))
     {
@@ -1591,8 +1642,6 @@ static int rs41_ecc(gpx_t *gpx, int frmlen) {
         }
     }
 
-
-
     if (gpx->option.ecc > 2)
     {
         int pos_cw = 0;
@@ -1673,8 +1722,6 @@ static int rs41_ecc(gpx_t *gpx, int frmlen) {
         }
     }
 
-
-
     for (i = 0; i < rs_R; i++) {
         gpx->frame[cfg_rs41.parpos+     i] = cw1[i];
         gpx->frame[cfg_rs41.parpos+rs_R+i] = cw2[i];
@@ -1687,7 +1734,6 @@ static int rs41_ecc(gpx_t *gpx, int frmlen) {
         gpx->frame[cfg_rs41.msgpos+2*i] = cw1[rs_R+i];
     }
 
-
     ret = errors1 + errors2;
     if (errors1 < 0 || errors2 < 0) {
         ret = 0;
@@ -1698,7 +1744,6 @@ static int rs41_ecc(gpx_t *gpx, int frmlen) {
 
     return ret;
 }
-
 
 static int prn_frm(gpx_t *gpx) {
     fprintf(stdout, "[%5d] ", gpx->frnr);
@@ -1850,6 +1895,7 @@ static int print_position(gpx_t *gpx, int ec) {
         int flen = NDATA_LEN;
 
         int ofs_cal = 0;
+        int status_ok = 0;
         int frm_end = NDATA_LEN-2;
 
         if (frametype(gpx) < 0) flen += XDATA_LEN;
@@ -1883,6 +1929,7 @@ static int print_position(gpx_t *gpx, int ec) {
                     case pck_FRAME:
                             ofs = pos - pos_FRAME;
                             ofs_cal = ofs;
+                            status_ok = 1;
                             err = get_FrameConf(gpx, ofs);
                             if ( !err ) {
                                 if (out || sat) prn_frm(gpx);
@@ -1966,6 +2013,7 @@ static int print_position(gpx_t *gpx, int ec) {
             }
             else {
                 fprintf(stdout, " [ERROR]\n");
+                if (status_ok) get_Calconf(gpx, 0, ofs_cal);
                 break;
             }
 
@@ -1994,15 +2042,35 @@ static int print_position(gpx_t *gpx, int ec) {
 
                 if (out || sat) fprintf(stdout, "\n");
 
-
                 if (gpx->option.jsn) {
                     if ( !err && ((!err1 && !err3) || !err13 || encrypted) ) {
                         char *ver_jsn = NULL;
                         fprintf(stdout, "{ \"type\": \"%s\"", "RS41");
                         fprintf(stdout, ", \"frame\": %d, \"id\": \"%s\", \"datetime\": \"%04d-%02d-%02dT%02d:%02d:%06.3fZ\", \"lat\": %.5f, \"lon\": %.5f, \"alt\": %.5f, \"vel_h\": %.5f, \"heading\": %.5f, \"vel_v\": %.5f, \"sats\": %d, \"bt\": %d, \"batt\": %.2f",
                                        gpx->frnr, gpx->id, gpx->jahr, gpx->monat, gpx->tag, gpx->std, gpx->min, gpx->sek, gpx->lat, gpx->lon, gpx->alt, gpx->vH, gpx->vD, gpx->vV, gpx->numSV, gpx->conf_cd, gpx->batt );
+                        fprintf(stdout, ", \"killtimer\": %d", gpx->conf_kt);
+                        if (gpx->conf_bt != 0) {
+                            fprintf(stdout, ", \"burstkilltimer\": %d", gpx->conf_bt);
+                        }
                         if (gpx->txpower_valid) {
                             fprintf(stdout, ", \"tx_power_raw\": %d", gpx->txpower );
+                        }
+                        if (gpx->status0D_valid) {
+                            fprintf(stdout, ", \"sonde_status\": %u", gpx->status0D);
+                            fprintf(stdout, ", \"status_0B\": %u, \"ref_temp\": %d, \"error_log\": %u, \"heating_pwm\": %u",
+                                    gpx->status0B, gpx->ref_temp, gpx->error_log, gpx->heat_pwm);
+                        }
+                        if (gpx->conf_02_valid) {
+                            fprintf(stdout, ", \"batt_capacity_fresh\": %u, \"batt_capacity_low\": %u",
+                                    gpx->conf_batcap_fresh, gpx->conf_batcap_low);
+                        }
+                        if (gpx->conf_32_valid) {
+                            fprintf(stdout, ", \"launch_alt\": %d, \"flightmode_height\": %u, \"power_level\": %u, \"sw_resets\": %u",
+                                    gpx->conf_launch_alt, gpx->conf_fm_height, gpx->conf_pwr_level, gpx->conf_sw_resets);
+                            fprintf(stdout, ", \"cpu_temp\": %d, \"radio_temp\": %d, \"batt_capacity\": %u",
+                                    gpx->conf_cpu_t, gpx->conf_radio_t, gpx->conf_batcap);
+                            fprintf(stdout, ", \"ubx_discarded\": %u, \"ubx_missing\": %u",
+                                    gpx->conf_ubx_disc, gpx->conf_ubx_miss);
                         }
                         if (gpx->option.ptu && !err0) {
                             float _RH = gpx->RH;
@@ -2038,6 +2106,16 @@ static int print_position(gpx_t *gpx, int ec) {
                         }
                         if (gpx->conf_fw) {
                             fprintf(stdout, ", \"rs41_mainboard_fw\": %d", gpx->conf_fw);
+                        }
+                        {
+                            char sn[11];
+                            if (gpx->calfrchk[0x22] && gpx->calfrchk[0x23] &&
+                                subframe_str(gpx->calibytes, 0x22C, 10, sn)) {
+                                fprintf(stdout, ", \"rs41_mainboard_serial\": \"%s\"", sn);
+                            }
+                            if (gpx->calfrchk[0x24] && subframe_str(gpx->calibytes, 0x243, 10, sn)) {
+                                fprintf(stdout, ", \"rs41_pressure_serial\": \"%s\"", sn);
+                            }
                         }
 
                         if (gpx->option.cal == 1) {
@@ -2118,7 +2196,7 @@ static int print_position(gpx_t *gpx, int ec) {
                 if (!err1) prn_gpstime(gpx);
                 if (!err3) prn_gpspos(gpx);
                 if (!err0 && gpx->option.ptu) prn_ptu(gpx);
-                if (0 && !err) get_Calconf(gpx, out, 0);
+                if (!err) get_Calconf(gpx, 0, 0);
 
                 output = ((gpx->crc & out_mask) != out_mask);
 
@@ -2147,7 +2225,6 @@ static int print_position(gpx_t *gpx, int ec) {
         }
     }
 
-
     return  0;
 }
 
@@ -2167,7 +2244,6 @@ static void print_frame(gpx_t *gpx, int len) {
     ft = frametype(gpx);
     if (ft >= 0) len = NDATA_LEN;
     else         len = FRAME_LEN;
-
 
     for (i = FRAMESTART; i < len; i++) {
         if (fabs(gpx->ecdat.frm_bytescore[i]) > max_minscore) max_minscore = fabs(gpx->ecdat.frm_bytescore[i]);
@@ -2200,11 +2276,9 @@ static void print_frame(gpx_t *gpx, int len) {
         }
     }
 
-
     if (gpx->option.ecc) {
         ec = rs41_ecc(gpx, len);
     }
-
 
     if (gpx->option.raw) {
         for (i = 0; i < len; i++) {
@@ -2230,8 +2304,6 @@ static void print_frame(gpx_t *gpx, int len) {
         print_position(gpx, ec);
     }
 }
-
-
 
 int main(int argc, char *argv[]) {
 
@@ -2282,12 +2354,10 @@ int main(int argc, char *argv[]) {
     hdb_t hdb = {0};
     float softbits[BITS];
 
-
 #ifdef CYGWIN
     _setmode(fileno(stdin), _O_BINARY);
 #endif
     setbuf(stdout, NULL);
-
 
     fpname = argv[0];
     ++argv;
@@ -2422,7 +2492,6 @@ int main(int argc, char *argv[]) {
 
     if (option_noLUT && option_iq == 5) dsp.opt_nolut = 1; else dsp.opt_nolut = 0;
 
-
     if (gpx.option.raw && gpx.option.jsn) gpx.option.slt = 1;
 
     if (gpx.option.ecc < 2) gpx.option.ecc = 1;
@@ -2443,7 +2512,6 @@ int main(int argc, char *argv[]) {
     }
 
     if (cfreq > 0) gpx.jsn_freq = (cfreq+500)/1000;
-
 
     #ifdef EXT_FSK
     if (!option_bin && !option_softin) {
@@ -2506,7 +2574,6 @@ int main(int argc, char *argv[]) {
                 fprintf(stderr, "note: sample rate low (%.1f sps)\n", dsp.sps);
             }
 
-
             k = init_buffers(&dsp);
             if ( k < 0 ) {
                 fprintf(stderr, "error: init buffers\n");
@@ -2533,7 +2600,6 @@ int main(int argc, char *argv[]) {
                 return -1;
             }
         }
-
 
         while ( 1 )
         {
@@ -2662,7 +2728,6 @@ int main(int argc, char *argv[]) {
             }
         }
     }
-
 
     fclose(fp);
 

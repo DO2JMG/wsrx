@@ -1,4 +1,3 @@
-
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -335,7 +334,6 @@ static int s1_parse_payload(const uint8_t *rxdat, S1_Payload *out) {
     return 1;
 }
 
-
 static int s1_process_frame(const uint8_t *rxbuf_whitened) {
     uint8_t rxdat[S1_DATLEN];
     int i;
@@ -425,9 +423,9 @@ static int s1_process_frame(const uint8_t *rxbuf_whitened) {
                     printf(", \"lat\": 0.00000, \"lon\": 0.00000");
                 }
                 printf(", \"alt\": %.2f", p.have_alt ? p.alt_m : 0.0);
-                printf(", \"vel_h\": %.5f", p.have_speed ? p.speed_kmh / 3.6 : 0.0);
+                if (p.have_speed) printf(", \"vel_h\": %.5f", p.speed_kmh / 3.6);
                 if (p.have_vel_v) printf(", \"vel_v\": %.5f", p.vel_v_mps);
-                printf(", \"heading\": %.5f", p.have_speed ? p.direction_raw : 0.0);
+                if (p.have_speed) printf(", \"heading\": %.5f", p.direction_raw);
                 if (p.have_temperature) printf(", \"temp\": %.2f", p.temperature_c);
                 if (p.have_humidity)    printf(", \"humidity\": %.1f", p.humidity_percent);
                 if (p.have_pressure)    printf(", \"pressure\": %.2f", p.pressure_hpa);
