@@ -19,9 +19,9 @@ What this software can do!
 - Simultaneous decoding of multiple radiosondes
 - Report RS41-SGM to wettersonde.net
 
-<img width="1157" height="711" alt="screen" src="https://github.com/user-attachments/assets/020529b4-bceb-4c48-ac5e-5314d9d2835e" />
+<img width="1157" height="711" alt="screen" src="https://github.com/DO2JMG/wsrx/blob/main/image/webinterface.jpg" />
 
-<img style="display: inline-block;" height="384" alt="screen1" src="https://github.com/user-attachments/assets/7c89d38e-161f-4f4d-b570-6c0ab3f717d6" />
+<img style="display: inline-block;" height="384" alt="screen1" src="https://github.com/DO2JMG/wsrx/blob/main/image/radar.jpg" />
 
 <img style="display: inline-block;" height="350" alt="screen2" src="https://github.com/user-attachments/assets/70fe3526-ae64-4f2b-879f-f91358f04056" />
 
