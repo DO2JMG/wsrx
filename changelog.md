@@ -1,3 +1,15 @@
+Version 0.1.12
+- Add decoder iMet-54 / iMet-50
+- rs41mod: kill timers, battery capacity, temperatures, sonde status and more
+- cf06ht03mod: no more wrong serial numbers
+- Fixed channels via whitelist (like dxlAPRS)
+- Whitelist and blacklist: edit as channel list, applied without restart
+- Missing speed, heading and climb rate are calculated
+- Radiosonde list: date and subtype, more details per sonde
+- Radar: auto range, terrain horizon, maximize button
+- Config form for station, decoders and login
+- Spectrum markers: blue = fixed, red = detected, green = decoding
+
 Version 0.1.11
 - The web interface will notify you when an update is available.
 - Windsond S1 decoder tested with a real radiosonde.
