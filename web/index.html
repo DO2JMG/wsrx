@@ -108,25 +108,73 @@
         <div class="row editor-toolbar">
           <button class="primary" data-editor-action="save" data-editor-key="config">Save</button>
           <button data-editor-action="reload" data-editor-key="config">Reload</button>
+          <button id="cfgModeBtn">Edit as text</button>
           <span class="small editor-status" id="configStatus"></span>
         </div>
-        <textarea id="configText" class="editor" spellcheck="false">loading...</textarea>
+        <div id="cfgFormWrap" class="cfg-form">
+          <fieldset class="cfg-box">
+            <legend>Station</legend>
+            <label>Callsign <input type="text" id="cfgCallsign" data-ini="station.callsign" maxlength="12" autocomplete="off"></label>
+            <label>Latitude [&deg;] <input type="number" id="cfgLat" data-ini="station.lat" step="0.000001" min="-90" max="90"></label>
+            <label>Longitude [&deg;] <input type="number" id="cfgLon" data-ini="station.lon" step="0.000001" min="-180" max="180"></label>
+            <label>Altitude [m] <input type="number" id="cfgAlt" data-ini="station.alt" step="1"></label>
+          </fieldset>
+          <fieldset class="cfg-box">
+            <legend>Decoders</legend>
+            <div id="cfgDecoders" class="cfg-decoders"></div>
+          </fieldset>
+          <fieldset class="cfg-box">
+            <legend>Web interface login</legend>
+            <label>User <input type="text" id="cfgWebUser" data-ini="web.web_auth_user" autocomplete="off"></label>
+            <label>Password
+              <span class="cfg-pass">
+                <input type="password" id="cfgWebPass" data-ini="web.web_auth_password" autocomplete="new-password">
+                <button type="button" id="cfgPassShow">Show</button>
+              </span>
+            </label>
+            <div class="small muted">Leave the user empty to disable the login.</div>
+          </fieldset>
+        </div>
+        <textarea id="configText" class="editor" spellcheck="false" style="display:none">loading...</textarea>
       </section>
       <section id="whitelist" class="pane">
         <div class="row editor-toolbar">
           <button class="primary" data-editor-action="save" data-editor-key="whitelist">Save</button>
           <button data-editor-action="reload" data-editor-key="whitelist">Reload</button>
+          <button id="wlAddBtn">+ Add channel</button>
+          <button id="wlModeBtn">Edit as text</button>
           <span class="small editor-status" id="whitelistStatus"></span>
         </div>
-        <textarea id="whitelistText" class="editor" spellcheck="false">loading...</textarea>
+        <div id="wlTableWrap" class="table-wrap">
+          <table class="sonde-table wl-table">
+            <thead>
+              <tr><th>Active</th><th>Frequency [MHz]</th><th>Type</th><th>Name / comment</th><th></th></tr>
+            </thead>
+            <tbody id="wlTableBody"></tbody>
+          </table>
+          <div class="small muted wl-help">
+
+          </div>
+        </div>
+        <textarea id="whitelistText" class="editor" spellcheck="false" style="display:none">loading...</textarea>
       </section>
       <section id="blacklist" class="pane">
         <div class="row editor-toolbar">
           <button class="primary" data-editor-action="save" data-editor-key="blacklist">Save</button>
           <button data-editor-action="reload" data-editor-key="blacklist">Reload</button>
+          <button id="blAddBtn">+ Add</button>
+          <button id="blModeBtn">Edit as text</button>
           <span class="small editor-status" id="blacklistStatus"></span>
         </div>
-        <textarea id="blacklistText" class="editor" spellcheck="false">loading...</textarea>
+        <div id="blTableWrap" class="table-wrap">
+          <table class="sonde-table wl-table">
+            <thead>
+              <tr><th>Active</th><th>Frequency [MHz]</th><th>Name / comment</th><th></th></tr>
+            </thead>
+            <tbody id="blTableBody"></tbody>
+          </table>
+        </div>
+        <textarea id="blacklistText" class="editor" spellcheck="false" style="display:none">loading...</textarea>
       </section>
       <section id="radiosondes" class="pane">
         <div class="row radiosonde-filter">
@@ -196,10 +244,13 @@
   <dialog id="radarDialog" class="radar-dialog">
     <div class="radar-dialog-head">
       <h2>Radar</h2>
-      <button id="radarCloseBtn" class="radar-close" aria-label="Close">✕</button>
+      <div class="radar-head-btns">
+        <button id="radarMaxBtn" class="radar-close" aria-label="Maximize" title="Maximize">⛶</button>
+        <button id="radarCloseBtn" class="radar-close" aria-label="Close">✕</button>
+      </div>
     </div>
     <div class="radar-body">
-      <canvas id="radarCanvas" width="400" height="400"></canvas>
+      <canvas id="radarCanvas" width="560" height="560"></canvas>
       <div class="radar-info">
         <div class="muted small" id="radarStation">Station: -</div>
         <div class="muted small" id="radarClosest">Closest sonde: -</div>
@@ -213,9 +264,11 @@
       <button id="sondeCloseBtn" class="radar-close" aria-label="Close">✕</button>
     </div>
     <div class="radar-body">
-      <table class="sonde-detail-table" id="sondeDetailTable">
-        <tbody></tbody>
-      </table>
+      <div class="sonde-detail-scroll">
+        <table class="sonde-detail-table" id="sondeDetailTable">
+          <tbody></tbody>
+        </table>
+      </div>
       <div class="sonde-dialog-footer">
         <a id="sondeMapLink" href="#" target="_blank" rel="noopener">Show on map</a>
       </div>

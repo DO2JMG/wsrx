@@ -4,6 +4,7 @@ let lastPeaks = null;
 let peakHitboxes = [];
 let lastPlotMeta = null;
 let activeChannelFreqs = [];
+let activeChannelDetails = [];
 let spectrumAxisMinP = null;
 let spectrumAxisMaxP = null;
 
@@ -102,7 +103,6 @@ function setHtml(id, value) {
   document.getElementById(id).innerHTML = value;
 }
 
-
 function resizeCanvas(canvas, minW, minH) {
   const rect = canvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -118,11 +118,19 @@ function resizeCanvas(canvas, minW, minH) {
 function drawActiveChannelMarkers(ctx, freqs, minF, maxF, padL, padT, plotW, plotH, dpr) {
   if (!Array.isArray(freqs) || !freqs.length) return;
   const yBase = padT + plotH;
-  const markerFill = getThemeColor('--plot-channel-marker', '#d25a3a');
-  const markerStroke = getThemeColor('--plot-channel-marker-border', '#7f321e');
-  for (const freq of freqs) {
-    const f = Number(freq);
+  const redFill = getThemeColor('--plot-channel-marker', '#d25a3a');
+  const redStroke = getThemeColor('--plot-channel-marker-border', '#7f321e');
+  const blueFill = getThemeColor('--plot-channel-fixed', '#3b82d6');
+  const blueStroke = getThemeColor('--plot-channel-fixed-border', '#1d4f8f');
+  const greenFill = getThemeColor('--plot-channel-rx', '#2fa84f');
+  const greenStroke = getThemeColor('--plot-channel-rx-border', '#1b6b31');
+  for (const item of freqs) {
+    const f = Number(typeof item === 'object' && item ? item.frequency : item);
     if (!Number.isFinite(f)) continue;
+    const det = typeof item === 'object' && item ? item : null;
+    const state = det && det.receiving ? 'rx' : (det && det.fixed ? 'fixed' : 'detected');
+    const markerFill = state === 'rx' ? greenFill : (state === 'fixed' ? blueFill : redFill);
+    const markerStroke = state === 'rx' ? greenStroke : (state === 'fixed' ? blueStroke : redStroke);
     if (f < minF || f > maxF) continue;
     const xx = padL + (f - minF) / (maxF - minF || 1) * plotW;
     const half = 6 * dpr;
@@ -142,7 +150,7 @@ function drawActiveChannelMarkers(ctx, freqs, minF, maxF, padL, padT, plotW, plo
 }
 
 let cachedCallsign = '';
-let cachedStation = null; // receiver position from config.ini [station], null if unknown
+let cachedStation = null;
 let lastConfigFetch = 0;
 const CONFIG_REFRESH_MS = 5000;
 
@@ -167,7 +175,7 @@ async function refreshStatus() {
         const callsign = iniValue(configText, 'station', 'callsign');
         cachedCallsign = callsign || '';
         cachedStation = parseStation(configText);
-        updateStationMarker(); // follows edits of [station] made in the Config tab
+        updateStationMarker();
       } catch (e) {
         cachedCallsign = '';
       }
@@ -177,11 +185,20 @@ async function refreshStatus() {
     setText('statusText', s.raw || '');
     const channels = s.channels || [];
     activeChannelFreqs = channels.map(x => Number(x)).filter(x => Number.isFinite(x));
+    activeChannelDetails = Array.isArray(s.channel_details) ? s.channel_details : [];
     setText('channelCount', channels.length);
-    setHtml('channels', channels.map(x => '<span>' + x + ' MHz</span>').join(''));
+    if (activeChannelDetails.length) {
+      setHtml('channels', activeChannelDetails.map(c => {
+        const title = (c.fixed ? 'fixed channel' : 'detected by scan') + (c.receiving ? ', decoding' : ', waiting for frames');
+        return '<span title="' + title + '">' + escapeHtml(c.frequency) + ' MHz</span>';
+      }).join(''));
+    } else {
+      setHtml('channels', channels.map(x => '<span>' + x + ' MHz</span>').join(''));
+    }
     setText('updated', new Date().toLocaleString());
   } catch (e) {
     activeChannelFreqs = [];
+    activeChannelDetails = [];
     setHtml('running', '<span class="bad">error</span>');
   }
 }
@@ -326,7 +343,7 @@ function drawSpectrum(spec, peaksDoc) {
     peakHitboxes.push({ xCss: xx / dpr, yCss: yy / dpr, freqMhz: pk[0], powerDb: pk[1] });
   }
 
-  drawActiveChannelMarkers(ctx, activeChannelFreqs, minF, maxF, padL, padT, plotW, plotH, dpr);
+  drawActiveChannelMarkers(ctx, activeChannelDetails.length ? activeChannelDetails : activeChannelFreqs, minF, maxF, padL, padT, plotW, plotH, dpr);
 
   lastPlotMeta = { points, minF, maxF, padL, padT, plotW, plotH, dpr };
 
@@ -394,7 +411,6 @@ async function refreshSpectrum() {
   }
 }
 
-
 function escapeHtml(v) {
   return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -422,9 +438,9 @@ function fmtDistanceBearing(distKm, bearing, elevation) {
   return dist === '-' ? parts.join(', ') : dist + ', ' + parts.join(', ');
 }
 
-function fmtFrequency(v) {
+function fmtFrequency(v, digits = 3) {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '-';
-  return Number(v).toFixed(3) + ' MHz';
+  return Number(v).toFixed(digits) + ' MHz';
 }
 
 function fmtTime(v) {
@@ -456,7 +472,7 @@ function renderRadiosondesTable() {
     <tr data-serial="${escapeHtml(s.serial || '')}">
       <td>${s.serial || '-'}</td>
       <td>${s.launchsite || '-'}</td>
-      <td>${fmtFrequency(s.frequency)}</td>
+      <td>${fmtFrequency(s.frequency, 2)}</td>
       <td>${fmtSondeType(s.type)}</td>
       <td>${fmtAltitude(s.first_altitude)}</td>
       <td>${fmtAltitude(s.last_altitude)}</td>
@@ -513,7 +529,6 @@ async function refreshCpu() {
   }
 }
 
-
 const TRACK_COLOR = '#0f6799';
 let sondeIcon = null;
 let predictionIcon = null;
@@ -527,8 +542,6 @@ const STATION_COLOR = '#3b99fc';
 const STATION_HALO = 'rgba(59, 153, 252, 0.22)';
 const STATION_HALO_EDGE = 'rgba(59, 153, 252, 0.45)';
 
-// Own position as on common maps: blue dot with a white ring on a pale blue halo.
-// Static on purpose: a pulsing halo would keep the browser busy all the time.
 function stationIconHtml() {
   const center = 'position:absolute;left:50%;top:50%;border-radius:50%;box-sizing:border-box;';
   return '<div style="' + center + 'width:36px;height:36px;margin:-18px 0 0 -18px;' +
@@ -552,7 +565,6 @@ function updateStationMarker() {
   const latlng = [cachedStation.lat, cachedStation.lon];
   const html = stationTooltipHtml(cachedStation);
   if (!stationMarker) {
-    // Below the sonde markers, so a sonde overhead stays clickable.
     stationMarker = L.marker(latlng, { icon: stationIcon, zIndexOffset: -1000, keyboard: false }).addTo(sondeMap);
     stationMarker.bindTooltip(html, { direction: 'top', className: 'balloon-label' });
   } else {
@@ -605,7 +617,7 @@ function initSondeMap() {
     className: 'sonde-burst-icon'
   });
   stationIcon = L.divIcon({
-    className: 'station-dot', // replaces Leaflet's default white 'leaflet-div-icon' box
+    className: 'station-dot',
     html: stationIconHtml(),
     iconSize: [36, 36],
     iconAnchor: [18, 18],
@@ -631,7 +643,6 @@ function initMapResizeObserver(container) {
   });
   ro.observe(container);
 }
-
 
 function initMapFullscreenButton() {
   const btn = document.getElementById('mapFullscreenBtn');
@@ -662,7 +673,6 @@ function initMapFullscreenButton() {
   document.addEventListener('webkitfullscreenchange', update);
   update();
 }
-
 
 function initMapAzElBox() {
   const box = document.getElementById('mapAzElBox');
@@ -959,12 +969,10 @@ async function refreshSondeMap() {
   }
 
   if (!sondeMapBoundsFitted && allPoints.length) {
-    // Keep the own position in view, so the tracks are seen relative to the receiver.
     const fitPoints = cachedStation ? allPoints.concat([[cachedStation.lat, cachedStation.lon]]) : allPoints;
     sondeMap.fitBounds(fitPoints, { padding: [30, 30], maxZoom: 12 });
     sondeMapBoundsFitted = true;
   } else if (!sondeMapBoundsFitted && cachedStation && !sondeMapStationCentered) {
-    // Nothing to show yet: start at the receiver (only once, so panning is not undone).
     sondeMap.setView([cachedStation.lat, cachedStation.lon], 9);
     sondeMapStationCentered = true;
   }
@@ -986,26 +994,22 @@ async function refreshSondeMap() {
 
 let lastRadiosondesRefresh = 0;
 
-// Polling: one refresh at a time, REFRESH_MS after the previous one finished, and
-// none while the page is hidden. The old setInterval(refreshAll, 500) sent ~10
-// requests per second and kept wsrx's live spectrum (KA9Q 'powers') running even
-// for a background tab; overlapping runs piled up when the receiver was busy.
 const REFRESH_MS = 1000;
-const CPU_REFRESH_MS = 3000; // wsrx-web rewrites cpu_load.json every 3 s
+const CPU_REFRESH_MS = 3000;
 let lastCpuRefresh = 0;
 let refreshRunning = null;
 let refreshAgain = false;
 
 function refreshAll() {
   if (refreshRunning) {
-    refreshAgain = true; // e.g. tab switch during a refresh: run once more afterwards
+    refreshAgain = true;
     return refreshRunning;
   }
   refreshRunning = (async () => {
     try {
       do {
         refreshAgain = false;
-        try { await refreshAllOnce(); } catch (e) { /* e.g. receiver unreachable: next round */ }
+        try { await refreshAllOnce(); } catch (e) {   }
       } while (refreshAgain);
     } finally {
       refreshRunning = null;
@@ -1104,6 +1108,8 @@ async function loadEditor(key, force) {
   try {
     ta.value = await getText(ed.url);
     ed.dirty = false;
+    if (FREQ_LISTS[key]) flFromText(key, ta.value);
+    if (key === 'config') cfgFromText(ta.value);
     setEditorStatus(key, '');
   } catch (e) {
     setEditorStatus(key, 'Could not load file', 'bad');
@@ -1119,13 +1125,23 @@ async function saveEditor(key) {
   const ed = FILE_EDITORS[key];
   const ta = editorTextarea(key);
   if (!ed || !ta) return;
+  if (FREQ_LISTS[key] && !FREQ_LISTS[key].textMode) {
+    const bad = FREQ_LISTS[key].entries.filter(e => !flValidFreq(e.freq));
+    if (bad.length) { setEditorStatus(key, 'Invalid frequency in ' + bad.length + ' row(s)', 'bad'); return; }
+    ta.value = flToText(key);
+  }
+  if (key === 'config' && !cfgTextMode) {
+    const bad = cfgInvalidFields();
+    if (bad.length) { setEditorStatus(key, 'Invalid: ' + bad.join(', '), 'bad'); return; }
+  }
   setEditorStatus(key, 'Saving…');
   try {
     const r = await fetch(ed.url, { method: 'POST', body: ta.value });
     const t = await r.text();
     if (r.ok) {
       ed.dirty = false;
-      setEditorStatus(key, 'Saved – restart wsrx to apply', 'ok');
+      setEditorStatus(key, FREQ_LISTS[key] ? 'Saved – wsrx applies it within a few seconds'
+        : 'Saved – station and login apply immediately, decoder changes after Restart', 'ok');
     } else {
       setEditorStatus(key, 'Save failed: ' + t.trim(), 'bad');
     }
@@ -1139,6 +1155,287 @@ function reloadEditor(key) {
   if (ed && ed.dirty && !confirm('Discard unsaved changes?')) return;
   loadEditor(key, true);
 }
+
+const WL_TYPES = [
+  ['', 'Scan (auto)'], ['rs41', 'RS41'], ['rs92', 'RS92'], ['dfm', 'DFM'], ['m10', 'M10'], ['m20', 'M20'],
+  ['imet4', 'iMet-4'], ['imet54', 'iMet-54'], ['ims100', 'iMS-100'], ['lms6', 'LMS6'], ['mrz', 'MRZ / MP3-H1'],
+  ['mts01', 'MTS01'], ['cf06', 'CF-06 / HT03'], ['c50', 'SRS-C50'], ['windsond', 'Windsond'], ['rd41', 'RD41 / RD94'],
+];
+
+const FREQ_LISTS = {
+  whitelist: {
+    withType: true,
+    prefix: 'wl',
+    header: [
+      '# whitelist.txt (edited in the wsrx web interface)',
+      '#',
+      '# <frequency>            scan candidate, decoder starts when a sonde is detected',
+      '# <frequency> <type>     fixed channel, decoder starts directly and stays open',
+      '# a leading "#" disables a channel, text after a second "#" is its name',
+      '# types: ' + WL_TYPES.slice(1).map(t => t[0]).join(' '),
+      '',
+    ],
+    entries: [],
+    textMode: false,
+  },
+  blacklist: {
+    withType: false,
+    prefix: 'bl',
+    header: [
+      '# blacklist.txt (edited in the wsrx web interface)',
+      '#',
+      '# <frequency>   never used by the scan (e.g. local interference)',
+      '# a leading "#" disables an entry, text after a second "#" is its name',
+      '',
+    ],
+    entries: [],
+    textMode: false,
+  },
+};
+
+function flValidFreq(f) {
+  const v = Number(f);
+  return String(f).trim() !== '' && Number.isFinite(v) && v >= 1 && v <= 6000;
+}
+
+function flFromText(key, text) {
+  const L = FREQ_LISTS[key];
+  L.entries = [];
+  const re = /^\s*(#)?\s*(\d+(?:\.\d+)?)\s*(?:[,;\s]\s*([A-Za-z][\w-]*))?\s*(?:#\s*(.*?))?\s*$/;
+  String(text || '').split(/\r?\n/).forEach(line => {
+    const m = line.match(re);
+    if (!m) return;
+    L.entries.push({ active: !m[1], freq: m[2], type: (m[3] || '').toLowerCase(), name: (m[4] || '').trim() });
+  });
+  flRender(key);
+}
+
+function flToText(key) {
+  const L = FREQ_LISTS[key];
+  const lines = L.header.slice();
+  L.entries.forEach(e => {
+    if (!flValidFreq(e.freq)) return;
+    let l = (e.active ? '' : '# ') + Number(e.freq).toFixed(3);
+    if (L.withType && e.type) l += ' ' + e.type;
+    if (e.name) l += '  # ' + e.name.replace(/[\r\n]/g, ' ');
+    lines.push(l);
+  });
+  return lines.join('\n') + '\n';
+}
+
+function flChanged(key) {
+  editorTextarea(key).value = flToText(key);
+  markEditorDirty(key);
+}
+
+function flRender(key) {
+  const L = FREQ_LISTS[key];
+  const body = document.getElementById(L.prefix + 'TableBody');
+  if (!body) return;
+  body.innerHTML = '';
+  const cols = L.withType ? 5 : 4;
+  if (!L.entries.length) {
+    body.innerHTML = '<tr><td colspan="' + cols + '" class="empty">No entries – use "+ Add"</td></tr>';
+    return;
+  }
+  L.entries.forEach((e, idx) => {
+    const tr = document.createElement('tr');
+    if (!e.active) tr.classList.add('wl-off');
+
+    const tdOn = document.createElement('td');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = e.active;
+    cb.addEventListener('change', () => { e.active = cb.checked; tr.classList.toggle('wl-off', !e.active); flChanged(key); });
+    tdOn.appendChild(cb);
+
+    const tdF = document.createElement('td');
+    const fi = document.createElement('input');
+    fi.type = 'number'; fi.step = '0.001'; fi.min = '1'; fi.value = e.freq;
+    fi.classList.toggle('invalid', !flValidFreq(e.freq));
+    fi.addEventListener('input', () => { e.freq = fi.value; fi.classList.toggle('invalid', !flValidFreq(e.freq)); flChanged(key); });
+    tdF.appendChild(fi);
+
+    const tds = [tdOn, tdF];
+
+    if (L.withType) {
+      const tdT = document.createElement('td');
+      const sel = document.createElement('select');
+      const types = WL_TYPES.slice();
+      if (e.type && !types.some(t => t[0] === e.type)) types.push([e.type, e.type + ' (unknown)']);
+      types.forEach(([v, label]) => {
+        const o = document.createElement('option');
+        o.value = v; o.textContent = label; if (v === e.type) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.addEventListener('change', () => { e.type = sel.value; flChanged(key); });
+      tdT.appendChild(sel);
+      tds.push(tdT);
+    }
+
+    const tdN = document.createElement('td');
+    const ni = document.createElement('input');
+    ni.type = 'text'; ni.value = e.name; ni.placeholder = L.withType ? 'e.g. launch site' : 'e.g. local interference';
+    ni.addEventListener('input', () => { e.name = ni.value.replace(/#/g, ''); flChanged(key); });
+    tdN.appendChild(ni);
+    tds.push(tdN);
+
+    const tdX = document.createElement('td');
+    const del = document.createElement('button');
+    del.className = 'wl-del'; del.textContent = '✕'; del.title = 'Remove';
+    del.addEventListener('click', () => { L.entries.splice(idx, 1); flRender(key); flChanged(key); });
+    tdX.appendChild(del);
+    tds.push(tdX);
+
+    tds.forEach(td => tr.appendChild(td));
+    body.appendChild(tr);
+  });
+}
+
+function flSetTextMode(key, on) {
+  const L = FREQ_LISTS[key];
+  const ta = editorTextarea(key);
+  if (!on) flFromText(key, ta.value);
+  else ta.value = flToText(key);
+  L.textMode = on;
+  ta.style.display = on ? '' : 'none';
+  document.getElementById(L.prefix + 'TableWrap').style.display = on ? 'none' : '';
+  document.getElementById(L.prefix + 'AddBtn').style.display = on ? 'none' : '';
+  document.getElementById(L.prefix + 'ModeBtn').textContent = on ? 'Edit as table' : 'Edit as text';
+}
+
+const CFG_DECODERS = [
+  ['rs41', 'RS41'], ['rs92', 'RS92'], ['dfm9', 'DFM'], ['m10', 'M10 / M20'],
+  ['imet4', 'iMet-4'], ['imet54', 'iMet-54 / 50'], ['meisei', 'iMS-100'], ['lms6', 'LMS6'],
+  ['mrz', 'MRZ / MP3-H1'], ['mts01', 'MTS01'], ['cf06ht03', 'CF-06 / HT03'], ['c34c50', 'SRS-C34 / C50'],
+  ['s1', 'Windsond S1'], ['dropsonde', 'RD41 / RD94'],
+];
+let cfgTextMode = false;
+
+function iniSetValue(text, section, key, value) {
+  const nl = String(text).includes('\r\n') ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  const sec = section.toLowerCase(), k = key.toLowerCase();
+  let inSec = false, secStart = -1, secEnd = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    const m = t.match(/^\[(.+)\]$/);
+    if (m) {
+      if (inSec) { secEnd = i; break; }
+      inSec = m[1].trim().toLowerCase() === sec;
+      if (inSec) secStart = i;
+      continue;
+    }
+    if (!inSec || !t || t.startsWith('#') || t.startsWith(';')) continue;
+    const eq = t.indexOf('=');
+    if (eq > 0 && t.slice(0, eq).trim().toLowerCase() === k) {
+      lines[i] = key + ' = ' + value;
+      return lines.join(nl);
+    }
+  }
+  if (secStart < 0) {
+    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+    lines.push('', '[' + section + ']', key + ' = ' + value, '');
+    return lines.join(nl);
+  }
+  let ins = secEnd < 0 ? lines.length : secEnd;
+  while (ins > secStart + 1 && lines[ins - 1].trim() === '') ins--;
+  lines.splice(ins, 0, key + ' = ' + value);
+  return lines.join(nl);
+}
+
+function cfgBool(v, def) {
+  if (v === null || v === undefined || String(v).trim() === '') return def;
+  return ['1', 'true', 'yes', 'on'].includes(String(v).trim().toLowerCase());
+}
+
+function cfgBuildDecoders() {
+  const box = document.getElementById('cfgDecoders');
+  if (!box || box.childElementCount) return;
+  CFG_DECODERS.forEach(([k, label]) => {
+    const l = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.id = 'cfgDec_' + k; cb.dataset.ini = 'decoder.' + k; cb.dataset.bool = '1';
+    l.appendChild(cb);
+    l.appendChild(document.createTextNode(label));
+    box.appendChild(l);
+  });
+}
+
+function cfgFields() {
+  return Array.from(document.querySelectorAll('#cfgFormWrap [data-ini]'));
+}
+
+function cfgFromText(text) {
+  cfgBuildDecoders();
+  cfgFields().forEach(el => {
+    const [sec, key] = el.dataset.ini.split('.');
+    const v = iniValue(text, sec, key);
+    if (el.dataset.bool) el.checked = cfgBool(v, true);
+    else el.value = v === null || v === undefined ? '' : String(v).trim();
+    cfgValidate(el);
+  });
+}
+
+function cfgValidate(el) {
+  let ok = true;
+  if (el.type === 'number') {
+    const v = Number(el.value);
+    ok = String(el.value).trim() !== '' && Number.isFinite(v);
+    if (ok && el.min !== '' && v < Number(el.min)) ok = false;
+    if (ok && el.max !== '' && v > Number(el.max)) ok = false;
+  }
+  if (el.id === 'cfgCallsign') ok = /^[A-Za-z0-9\/-]{1,12}$/.test(String(el.value).trim());
+  el.classList.toggle('invalid', !ok);
+  return ok;
+}
+
+function cfgInvalidFields() {
+  return cfgFields().filter(el => !el.dataset.bool && !cfgValidate(el))
+    .map(el => (el.closest('label')?.firstChild?.textContent || el.id).trim());
+}
+
+function cfgFieldChanged(el) {
+  cfgValidate(el);
+  const [sec, key] = el.dataset.ini.split('.');
+  let value = el.dataset.bool ? (el.checked ? 'true' : 'false') : String(el.value).trim();
+  if (el.id === 'cfgCallsign') value = value.toUpperCase();
+  const ta = editorTextarea('config');
+  ta.value = iniSetValue(ta.value, sec, key, value);
+  markEditorDirty('config');
+}
+
+function cfgSetTextMode(on) {
+  const ta = editorTextarea('config');
+  if (!on) cfgFromText(ta.value);
+  cfgTextMode = on;
+  ta.style.display = on ? '' : 'none';
+  document.getElementById('cfgFormWrap').style.display = on ? 'none' : '';
+  document.getElementById('cfgModeBtn').textContent = on ? 'Edit as form' : 'Edit as text';
+}
+
+cfgBuildDecoders();
+cfgFields().forEach(el => {
+  el.addEventListener(el.dataset.bool ? 'change' : 'input', () => cfgFieldChanged(el));
+});
+document.getElementById('cfgModeBtn')?.addEventListener('click', () => cfgSetTextMode(!cfgTextMode));
+document.getElementById('cfgPassShow')?.addEventListener('click', () => {
+  const pi = document.getElementById('cfgWebPass');
+  const show = pi.type === 'password';
+  pi.type = show ? 'text' : 'password';
+  document.getElementById('cfgPassShow').textContent = show ? 'Hide' : 'Show';
+});
+
+Object.keys(FREQ_LISTS).forEach(key => {
+  const L = FREQ_LISTS[key];
+  document.getElementById(L.prefix + 'AddBtn')?.addEventListener('click', () => {
+    L.entries.push({ active: true, freq: '', type: '', name: '' });
+    flRender(key);
+    const inputs = document.querySelectorAll('#' + L.prefix + 'TableBody input[type="number"]');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+    markEditorDirty(key);
+  });
+  document.getElementById(L.prefix + 'ModeBtn')?.addEventListener('click', () => flSetTextMode(key, !L.textMode));
+});
 
 Object.keys(FILE_EDITORS).forEach(key => {
   const ta = editorTextarea(key);
@@ -1215,121 +1512,257 @@ function radarCalculateLookAngles(a, b) {
   return { elevation, azimuth: bearing, range: distance };
 }
 
+const RADAR_FONT_SCALE = 1.3;
+
 function radarText(ctx, top, left, size, color, text) {
   ctx.fillStyle = color;
-  ctx.font = size + 'px Arial';
+  ctx.font = Math.round(size * RADAR_FONT_SCALE) + 'px Arial';
   ctx.fillText(text, left, top);
 }
 
-function radarDrawLine(ctx, distancePx, degree, color) {
-  const hyp = (140 / 300 * distancePx);
-  const geg = Math.sin(radarToRadians(degree)) * hyp;
-  const ank = Math.cos(radarToRadians(degree)) * hyp;
-  ctx.beginPath();
-  ctx.strokeStyle = color;
-  ctx.moveTo(ank + 200, 200 - geg);
-  ctx.lineTo(200, 200);
-  ctx.stroke();
+const RADAR_SIZE = 560;
+const RADAR_CX = 280, RADAR_CY = 286;
+const RADAR_R = 188;
+const RADAR_HZ_PX = 4;
+const RADAR_HZ_MAX = 10;
+const RADAR_RANGE_STEPS = [25, 50, 100, 150, 200, 300, 400, 600, 800];
+const RADAR_HORIZON_URL = '//api.wettersonde.net/horizon.php';
+const RADAR_K = 4 / 3;
+
+let radarRangeKm = 100;
+let radarHorizon = null;
+let radarHorizonKey = '';
+let radarHorizonRetryAt = 0;
+
+function radarPickRange(maxKm) {
+  const need = maxKm * 1.1;
+  for (const r of RADAR_RANGE_STEPS) if (need <= r) return r;
+  return RADAR_RANGE_STEPS[RADAR_RANGE_STEPS.length - 1];
 }
 
-function radarDrawSonde(ctx, distanceKm, degree, label, isClosest, closestText) {
-  let hyp = (150 / 100 * distanceKm);
-  if (hyp > 150) hyp = 150;
-  const geg = Math.sin(radarToRadians(degree)) * hyp;
-  const ank = Math.cos(radarToRadians(degree)) * hyp;
-  const textColor = getThemeColor('--axis-title', '#c9d1d9');
+function radarXY(azDeg, rPx) {
+  const a = radarToRadians(azDeg);
+  return [RADAR_CX + Math.sin(a) * rPx, RADAR_CY - Math.cos(a) * rPx];
+}
 
-  if (isClosest) {
-    radarText(ctx, 180 - ank, geg + 175, 12, textColor, label);
-    radarText(ctx, 192 - ank, geg + 155, 12, textColor, closestText);
-  } else {
-    radarText(ctx, 192 - ank, geg + 175, 11, textColor, label);
+function radarHorizonColor(el) {
+  if (el > 5) return '#e03131';
+  if (el > 3) return '#f08c00';
+  if (el > 1) return '#f2c200';
+  return '#2f9e44';
+}
+
+function radarApparentElevation(a, b) {
+  const re = RADAR_EARTH_RADIUS * RADAR_K;
+  const aLat = a.lat * RADAR_DEG_TO_RAD, bLat = b.lat * RADAR_DEG_TO_RAD;
+  const dLon = (b.lon - a.lon) * RADAR_DEG_TO_RAD;
+  const c = Math.acos(Math.min(1, Math.max(-1,
+    Math.sin(aLat) * Math.sin(bLat) + Math.cos(aLat) * Math.cos(bLat) * Math.cos(dLon))));
+  const cEff = c * RADAR_EARTH_RADIUS / re;
+  const ta = re + a.alt, tb = re + b.alt;
+  return Math.atan2(Math.cos(cEff) * tb - ta, Math.sin(cEff) * tb) / RADAR_DEG_TO_RAD;
+}
+
+async function radarLoadHorizon(station) {
+  const key = station.lat.toFixed(4) + ',' + station.lon.toFixed(4) + ',' + Math.round(station.alt);
+  if (radarHorizon && radarHorizonKey === key) return radarHorizon;
+  try {
+    const cached = JSON.parse(localStorage.getItem('wsrx_horizon') || 'null');
+    if (cached && cached.key === key && Array.isArray(cached.horizon) && cached.horizon.length === 360) {
+      radarHorizon = cached; radarHorizonKey = key;
+      return radarHorizon;
+    }
+  } catch (e) {   }
+  if (Date.now() < radarHorizonRetryAt) return null;
+  try {
+    const url = RADAR_HORIZON_URL + '?lat=' + station.lat.toFixed(5) + '&lon=' + station.lon.toFixed(5) +
+      '&alt=' + Math.round(station.alt);
+    const res = await fetch(url, { cache: 'force-cache' });
+    const js = await res.json();
+    if (!Array.isArray(js.horizon) || js.horizon.length !== 360) throw new Error('bad horizon data');
+    radarHorizon = { key, horizon: js.horizon.map(Number), distance: (js.distance || []).map(Number) };
+    radarHorizonKey = key;
+    try { localStorage.setItem('wsrx_horizon', JSON.stringify(radarHorizon)); } catch (e) {   }
+    return radarHorizon;
+  } catch (e) {
+    radarHorizonRetryAt = Date.now() + 5 * 60 * 1000;
+    return null;
   }
+}
+
+function radarDrawSonde(ctx, distanceKm, degree, label, isClosest, closestText, hidden) {
+  let hyp = RADAR_R * distanceKm / radarRangeKm;
+  if (hyp > RADAR_R) hyp = RADAR_R;
+  const [x, y] = radarXY(degree, hyp);
+  const textColor = hidden ? getThemeColor('--muted', '#8b949e') : getThemeColor('--axis-title', '#c9d1d9');
+
+  ctx.textAlign = 'center';
+  if (isClosest) {
+    radarText(ctx, y - 24, x, 13, textColor, label);
+    radarText(ctx, y - 10, x, 12, textColor, closestText);
+  } else {
+    radarText(ctx, y - 10, x, 12, textColor, label);
+  }
+  ctx.textAlign = 'left';
 
   let color = getThemeColor('--accent', '#2f80b8');
   if (distanceKm > 100) color = getThemeColor('--bad', '#b23327');
   else if (distanceKm < 20) color = getThemeColor('--ok', '#1f7a30');
+  if (hidden) color = getThemeColor('--muted', '#8b949e');
 
   ctx.beginPath();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.arc(geg + 200, 200 - ank, 5, 0, 2 * Math.PI, false);
+  ctx.lineWidth = 2.5;
+  if (hidden) ctx.setLineDash([3, 3]);
+  ctx.arc(x, y, 6, 0, 2 * Math.PI, false);
   ctx.stroke();
+  ctx.setLineDash([]);
 }
 
 let radarBaseCanvas = null;
 let radarBaseKey = '';
 
+function radarDpr() {
+  const canvas = document.getElementById('radarCanvas');
+  const shown = canvas && canvas.clientWidth ? canvas.clientWidth / RADAR_SIZE : 1;
+  const s = Math.max(1, shown) * (window.devicePixelRatio || 1);
+  return Math.max(1, Math.min(5, Math.round(s * 4) / 4));
+}
+
 function radarGetBaseCanvas(stationLabel) {
   const theme = document.documentElement.getAttribute('data-theme') || 'dark';
-  const key = theme + '|' + stationLabel;
+  const dpr = radarDpr();
+  const key = theme + '|' + stationLabel + '|' + radarRangeKm + '|' + radarHorizonKey + '|' + (radarHorizon ? 1 : 0) + '|' + dpr;
   if (!radarBaseCanvas || radarBaseKey !== key) {
     radarBaseCanvas = document.createElement('canvas');
-    radarBaseCanvas.width = 400;
-    radarBaseCanvas.height = 400;
-    radarDrawBase(radarBaseCanvas.getContext('2d'), stationLabel);
+    radarBaseCanvas.width = RADAR_SIZE * dpr;
+    radarBaseCanvas.height = RADAR_SIZE * dpr;
+    const bctx = radarBaseCanvas.getContext('2d');
+    bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    radarDrawBase(bctx, stationLabel);
     radarBaseKey = key;
   }
   return radarBaseCanvas;
+}
+
+function radarHexToRgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+}
+
+function radarDrawHorizon(ctx) {
+  const rOf = el => RADAR_R - Math.max(0, Math.min(RADAR_HZ_MAX, el)) * RADAR_HZ_PX;
+  const pts = [];
+  for (let i = 0; i <= 720; i++) {
+    const az = i / 2;
+    const a0 = Math.floor(az) % 360, a1 = (a0 + 1) % 360, f = az - Math.floor(az);
+    const el = radarHorizon.horizon[a0] * (1 - f) + radarHorizon.horizon[a1] * f;
+    pts.push({ az, el, xy: radarXY(az, rOf(el)) });
+  }
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p = pts[i], q = pts[i + 1];
+    const el = Math.max(p.el, q.el);
+    if (el <= 0.3) continue;
+    const [ox1, oy1] = radarXY(p.az, RADAR_R), [ox2, oy2] = radarXY(q.az, RADAR_R);
+    ctx.beginPath();
+    ctx.moveTo(ox1, oy1); ctx.lineTo(p.xy[0], p.xy[1]); ctx.lineTo(q.xy[0], q.xy[1]); ctx.lineTo(ox2, oy2);
+    ctx.closePath();
+    ctx.fillStyle = radarHexToRgba(radarHorizonColor(el), el > 3 ? 0.28 : 0.18);
+    ctx.fill();
+  }
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p = pts[i], q = pts[i + 1];
+    ctx.beginPath();
+    ctx.strokeStyle = radarHorizonColor((p.el + q.el) / 2);
+    ctx.moveTo(p.xy[0], p.xy[1]); ctx.lineTo(q.xy[0], q.xy[1]);
+    ctx.stroke();
+  }
 }
 
 function radarDrawBase(ctx, stationLabel) {
   const bgColor = getThemeColor('--plot-bg', '#0c1828');
   const gridColor = getThemeColor('--plot-grid', '#507ba8');
   const textColor = getThemeColor('--axis-title', '#c9d1d9');
-  const legendColor = getThemeColor('--bad', '#b23327');
-  const legendColor2 = getThemeColor('--accent', '#2f80b8');
-  const legendColor3 = getThemeColor('--ok', '#1f7a30');
+  const mutedColor = getThemeColor('--muted', '#8b949e');
+  const S = RADAR_SIZE;
 
-  ctx.strokeStyle = bgColor;
   ctx.fillStyle = bgColor;
-  ctx.fillRect(0, 0, 400, 400);
+  ctx.fillRect(0, 0, S, S);
 
-  for (let s = 0; s < 360; s += 10) radarDrawLine(ctx, 330, s, gridColor);
-  for (let s = 0; s < 360; s += 10) radarDrawLine(ctx, 310, s, bgColor);
+  if (radarHorizon) {
+    ctx.beginPath();
+    ctx.lineWidth = RADAR_HZ_MAX * RADAR_HZ_PX;
+    ctx.strokeStyle = radarHexToRgba('#8fb4dc', 0.10);
+    ctx.arc(RADAR_CX, RADAR_CY, RADAR_R - RADAR_HZ_MAX * RADAR_HZ_PX / 2, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
 
   ctx.strokeStyle = gridColor;
-  ctx.strokeRect(40, 200, 320, 0);
-  ctx.strokeRect(200, 40, 0, 320);
-  ctx.strokeRect(200, 200, 150, 1);
-  ctx.strokeRect(230, 195, 0, 10);
-  ctx.strokeRect(260, 195, 0, 10);
-  ctx.strokeRect(290, 195, 0, 10);
-  ctx.strokeRect(320, 195, 0, 10);
+  for (let s = 0; s < 360; s += 10) {
+    const major = s % 30 === 0;
+    ctx.globalAlpha = major ? 0.8 : 0.25;
+    ctx.lineWidth = major ? 1 : 0.6;
+    const [x, y] = radarXY(s, RADAR_R + (major ? 8 : 4));
+    ctx.beginPath(); ctx.moveTo(RADAR_CX, RADAR_CY); ctx.lineTo(x, y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
 
-  radarText(ctx, 30, 196, 12, textColor, 'N');
-  radarText(ctx, 380, 196, 12, textColor, 'S');
-  radarText(ctx, 206, 20, 12, textColor, 'W');
-  radarText(ctx, 206, 370, 12, textColor, 'O');
-
-  radarText(ctx, 215, 220, 11, textColor, '20');
-  radarText(ctx, 215, 250, 11, textColor, '40');
-  radarText(ctx, 215, 280, 11, textColor, '60');
-  radarText(ctx, 215, 310, 11, textColor, '80');
-  radarText(ctx, 215, 345, 11, textColor, '100');
-  radarText(ctx, 225, 348, 11, textColor, 'km');
-
-  [150, 30, 60, 90, 120].forEach(r => {
+  for (let i = 1; i <= 5; i++) {
     ctx.beginPath();
-    ctx.strokeStyle = gridColor;
-    ctx.lineWidth = 2;
-    ctx.arc(200, 200, r, 0, 2 * Math.PI, false);
+    ctx.lineWidth = i === 5 ? 2 : 1.2;
+    ctx.arc(RADAR_CX, RADAR_CY, RADAR_R * i / 5, 0, 2 * Math.PI, false);
     ctx.stroke();
+  }
+  ctx.textAlign = 'center';
+  for (let i = 1; i <= 5; i++) {
+    const km = radarRangeKm * i / 5;
+    const txt = Number.isInteger(km) ? String(km) : km.toFixed(1);
+    ctx.textAlign = 'right';
+    radarText(ctx, RADAR_CY + 20, RADAR_CX + RADAR_R * i / 5 - 3, 12, textColor, txt);
+  }
+  radarText(ctx, RADAR_CY + 39, RADAR_CX + RADAR_R - 3, 12, textColor, 'km');
+  ctx.textAlign = 'center';
+
+  if (radarHorizon) radarDrawHorizon(ctx);
+
+  const lab = { 0: 'N', 90: 'O', 180: 'S', 270: 'W' };
+  for (let s = 0; s < 360; s += 30) {
+    if (lab[s] !== undefined) {
+      const [x, y] = radarXY(s, RADAR_R + (s % 180 === 0 ? 32 : 38));
+      ctx.font = 'bold ' + Math.round(17 * RADAR_FONT_SCALE) + 'px Arial'; ctx.fillStyle = textColor;
+      ctx.fillText(lab[s], x, y + (s === 0 ? -8 : s === 180 ? 10 : 2));
+      radarText(ctx, y + (s === 0 ? 9 : s === 180 ? 27 : 19), x, 11, mutedColor, s + '°');
+    } else {
+      const [x, y] = radarXY(s, RADAR_R + 28);
+      radarText(ctx, y + 6, x, 12, textColor, s + '°');
+    }
+  }
+  ctx.textAlign = 'left';
+
+  const legend = [[getThemeColor('--bad', '#b23327'), '> 100 km'], [getThemeColor('--accent', '#2f80b8'), '< 100 km'],
+    [getThemeColor('--ok', '#1f7a30'), '< 20 km']];
+  legend.forEach(([c, t], i) => {
+    ctx.beginPath(); ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.arc(S - 100, 17 + 21 * i, 6, 0, 2 * Math.PI, false); ctx.stroke();
+    radarText(ctx, 23 + 21 * i, S - 88, 12, textColor, t);
   });
 
-  radarDrawLine(ctx, 350, 45, gridColor);
-  radarDrawLine(ctx, 350, 135, gridColor);
-  radarDrawLine(ctx, 350, 315, gridColor);
-  radarDrawLine(ctx, 350, 225, gridColor);
+  if (radarHorizon) {
+    const lx = S - 128, ly = S - 112;
+    radarText(ctx, ly, lx, 12, textColor, 'Horizon (terrain)');
+    [['#e03131', '> 5°'], ['#f08c00', '3° – 5°'], ['#f2c200', '1° – 3°'], ['#2f9e44', '< 1°']].forEach(([c, t], i) => {
+      ctx.fillStyle = c; ctx.fillRect(lx, ly + 11 + 19 * i, 24, 6);
+      radarText(ctx, ly + 19 + 19 * i, lx + 32, 11, textColor, t);
+    });
+    ctx.beginPath(); ctx.strokeStyle = mutedColor; ctx.lineWidth = 2; ctx.setLineDash([3, 3]);
+    ctx.arc(lx + 12, ly + 92, 6, 0, 2 * Math.PI, false); ctx.stroke(); ctx.setLineDash([]);
+    radarText(ctx, ly + 97, lx + 32, 11, textColor, 'hidden');
+  } else {
+    radarText(ctx, S - 10, 8, 11, mutedColor, 'Horizon: not available');
+  }
 
-  ctx.beginPath(); ctx.strokeStyle = legendColor; ctx.lineWidth = 2; ctx.arc(343, 10, 5, 0, 2 * Math.PI, false); ctx.stroke();
-  radarText(ctx, 13, 353, 11, textColor, '> 100km');
-  ctx.beginPath(); ctx.strokeStyle = legendColor2; ctx.lineWidth = 2; ctx.arc(343, 25, 5, 0, 2 * Math.PI, false); ctx.stroke();
-  radarText(ctx, 28, 353, 11, textColor, '< 100km');
-  ctx.beginPath(); ctx.strokeStyle = legendColor3; ctx.lineWidth = 2; ctx.arc(343, 40, 5, 0, 2 * Math.PI, false); ctx.stroke();
-  radarText(ctx, 43, 353, 11, textColor, '< 20km');
-
-  radarText(ctx, 13, 5, 12, textColor, stationLabel);
+  radarText(ctx, 22, 10, 13, textColor, stationLabel);
 }
 
 async function radarLoadStation() {
@@ -1356,33 +1789,27 @@ async function radarDrawFrame() {
 
   let data;
   try {
-    // Only sondes heard in the last 10 minutes are drawn, so only ask for those.
     data = await getJson('/api/radiosondes?active_sec=600');
   } catch (e) {
     if (closestEl) closestEl.textContent = 'Closest sonde: could not load data';
     return;
   }
 
+  if (station.lat !== 0 || station.lon !== 0) await radarLoadHorizon(station);
+
   if (stationEl) {
-    stationEl.textContent = 'Station: ' + station.lat.toFixed(5) + ', ' + station.lon.toFixed(5) +
+    let txt = 'Station: ' + station.lat.toFixed(5) + ', ' + station.lon.toFixed(5) +
       ' (' + station.alt.toFixed(0) + ' m)';
+    if (radarHorizon) txt += ' – horizon from SRTM terrain data';
+    stationEl.textContent = txt;
   }
   const stationLabel = 'Position: ' + station.lat.toFixed(5) + ' ' + station.lon.toFixed(5) + ' ' + station.alt.toFixed(0) + 'm';
-  const base = radarGetBaseCanvas(stationLabel);
 
   const RADAR_MAX_AGE_SEC = 10 * 60;
   const nowSec = Date.now() / 1000;
   const sondes = (Array.isArray(data.radiosondes) ? data.radiosondes : [])
     .filter(s => Number.isFinite(s.last_latitude) && Number.isFinite(s.last_longitude))
     .filter(s => Number.isFinite(s.modified) && (nowSec - s.modified) <= RADAR_MAX_AGE_SEC);
-
-  ctx.clearRect(0, 0, 400, 400);
-  ctx.drawImage(base, 0, 0);
-
-  if (!sondes.length) {
-    if (closestEl) closestEl.textContent = 'Closest sonde: none tracked in the last 10 minutes';
-    return;
-  }
 
   const a = { lat: station.lat, lon: station.lon, alt: station.alt };
   let closest = null;
@@ -1392,23 +1819,45 @@ async function radarDrawFrame() {
     const look = radarCalculateLookAngles(a, b);
     const distanceKm = look.range / 1000.0;
     const degree = Math.round(look.azimuth);
-    if (!closest || distanceKm < closest.distanceKm) {
-      closest = { serial: s.serial, distanceKm, azimuth: degree, elevation: look.elevation };
+    let hidden = false;
+    if (radarHorizon) {
+      const h = radarHorizon.horizon[((degree % 360) + 360) % 360];
+      hidden = Number.isFinite(h) && radarApparentElevation(a, b) < h;
     }
-    return { serial: s.serial, distanceKm, degree };
+    if (!closest || distanceKm < closest.distanceKm) {
+      closest = { serial: s.serial, distanceKm, azimuth: degree, elevation: look.elevation, hidden };
+    }
+    return { serial: s.serial, distanceKm, degree, hidden };
   });
+
+  const farthest = withLook.reduce((m, s) => Math.max(m, s.distanceKm), 0);
+  radarRangeKm = radarPickRange(farthest);
+
+  const dpr = radarDpr();
+  if (canvas.width !== RADAR_SIZE * dpr) { canvas.width = RADAR_SIZE * dpr; canvas.height = RADAR_SIZE * dpr; }
+  const base = radarGetBaseCanvas(stationLabel);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(base, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  if (!sondes.length) {
+    if (closestEl) closestEl.textContent = 'Closest sonde: none tracked in the last 10 minutes';
+    return;
+  }
 
   withLook.forEach(s => {
     const isClosest = !!closest && s.serial === closest.serial;
     const closestText = isClosest
-      ? closest.elevation.toFixed(2) + '\u00b0 - ' + closest.azimuth + '\u00b0 - ' + closest.distanceKm.toFixed(1) + 'km'
+      ? closest.elevation.toFixed(2) + '° - ' + closest.azimuth + '° - ' + closest.distanceKm.toFixed(1) + 'km'
       : '';
-    radarDrawSonde(ctx, s.distanceKm, s.degree, s.serial, isClosest, closestText);
+    radarDrawSonde(ctx, s.distanceKm, s.degree, s.serial, isClosest, closestText, s.hidden);
   });
 
   if (closest && closestEl) {
-    closestEl.textContent = 'Closest sonde: ' + closest.serial + ' \u2013 ' + closest.distanceKm.toFixed(1) +
-      ' km, az ' + closest.azimuth + '\u00b0, el ' + closest.elevation.toFixed(1) + '\u00b0';
+    closestEl.textContent = 'Closest sonde: ' + closest.serial + ' – ' + closest.distanceKm.toFixed(1) +
+      ' km, az ' + closest.azimuth + '°, el ' + closest.elevation.toFixed(1) + '°' +
+      (closest.hidden ? ' (behind terrain horizon)' : '');
   }
 }
 
@@ -1424,9 +1873,25 @@ function openRadar() {
   radarInterval = setInterval(radarDrawFrame, RADAR_REFRESH_MS);
 }
 
+function radarSetMax(on) {
+  const dialog = document.getElementById('radarDialog');
+  const btn = document.getElementById('radarMaxBtn');
+  if (!dialog) return;
+  dialog.classList.toggle('radar-max', on);
+  if (btn) {
+    btn.textContent = on ? '\u2750' : '\u26f6';
+    btn.title = on ? 'Restore' : 'Maximize';
+    btn.setAttribute('aria-label', btn.title);
+  }
+  requestAnimationFrame(() => radarDrawFrame());
+}
+
 function closeRadar() {
   const dialog = document.getElementById('radarDialog');
   if (radarInterval) { clearInterval(radarInterval); radarInterval = null; }
+  if (dialog) dialog.classList.remove('radar-max');
+  const maxBtn = document.getElementById('radarMaxBtn');
+  if (maxBtn) { maxBtn.textContent = '\u26f6'; maxBtn.title = 'Maximize'; }
   if (dialog) {
     if (typeof dialog.close === 'function') dialog.close();
     else dialog.removeAttribute('open');
@@ -1434,6 +1899,13 @@ function closeRadar() {
 }
 
 document.getElementById('radarCloseBtn')?.addEventListener('click', closeRadar);
+document.getElementById('radarMaxBtn')?.addEventListener('click', () => {
+  radarSetMax(!document.getElementById('radarDialog').classList.contains('radar-max'));
+});
+window.addEventListener('resize', () => {
+  const dialog = document.getElementById('radarDialog');
+  if (dialog && dialog.open) radarDrawFrame();
+});
 document.getElementById('radarDialog')?.addEventListener('cancel', closeRadar);
 document.getElementById('radarDialog')?.addEventListener('click', (e) => {
   if (e.target === document.getElementById('radarDialog')) closeRadar();
@@ -1467,6 +1939,22 @@ function joinParts(parts, sep) {
   return filtered.length ? filtered.join(sep) : null;
 }
 
+function fmtHoursMinutes(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '-';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return h + ' h ' + String(m).padStart(2, '0') + ' min';
+}
+
+function rs41LaunchAltEllipsoid(launchAlt, latDeg) {
+  if (!Number.isFinite(launchAlt) || latDeg == null || !Number.isFinite(Number(latDeg))) return null;
+  const a = 6378137.0, f = 1 / 298.257223563, b = a * (1 - f);
+  const phi = Number(latDeg) * Math.PI / 180;
+  const c = Math.cos(phi), s = Math.sin(phi);
+  const rGeo = Math.sqrt(((a * a * c) ** 2 + (b * b * s) ** 2) / ((a * c) ** 2 + (b * s) ** 2));
+  return 6371008.0 + launchAlt - rGeo;
+}
+
 const SONDE_DETAIL_ROWS = [
   { label: 'Serial', render: d => fmt1(d.serial) },
   { label: 'Type / Frequency', render: d => joinParts(
@@ -1475,6 +1963,13 @@ const SONDE_DETAIL_ROWS = [
   { label: 'Frame # / Frames received', render: d => joinParts(
       [d.frame != null ? '#' + d.frame : null,
        d.frames != null ? d.frames + ' received' : null], ', ') },
+  { label: 'Uptime', render: d => {
+      const t = String(d.type || '').toUpperCase();
+      if (d.frame == null || !(t.indexOf('RS41') !== -1 || t.indexOf('RS92') !== -1)) return null;
+      const sec = Number(d.frame);
+      if (!Number.isFinite(sec) || sec < 0) return null;
+      return fmtHoursMinutes(sec) + ' ' + String(Math.floor(sec % 60)).padStart(2, '0') + ' s';
+    } },
   { label: 'GPS datetime', render: d => fmt1(d.datetime) },
   { label: 'Datetime / Position reference', render: d => joinParts([fmt1(d.ref_datetime), fmt1(d.ref_position)], ', ') },
   { label: 'First seen', render: d => fmt1(d.first_time) },
@@ -1501,18 +1996,70 @@ const SONDE_DETAIL_ROWS = [
       [d.temp != null ? Number(d.temp).toFixed(1) + ' \u00b0C' : null,
        d.humidity != null ? Number(d.humidity).toFixed(1) + ' %' : null,
        d.pressure != null ? Number(d.pressure).toFixed(2) + ' hPa' : null], ', ') },
-  { label: 'Battery', render: d => d.batt != null ? Number(d.batt).toFixed(2) + ' V' : null },
-  { label: 'TX power (raw code)', render: d => d.tx_power_raw != null ? String(d.tx_power_raw) : null },
-  { label: 'Burst-kill timer', render: d => {
-      const v = d.burstkilltimer != null ? d.burstkilltimer : d.bt;
-      return v != null ? v + ' s' : null;
+  { label: 'Battery', render: d => {
+      let cap = null;
+      if (d.batt_capacity != null) {
+        const rem = Number(d.batt_capacity);
+        const fresh = d.batt_capacity_fresh != null ? Number(d.batt_capacity_fresh) / 16 : 0;
+        if (fresh > 0) {
+          cap = Math.round(rem / fresh * 100) + ' %';
+          if (d.batt_capacity_low != null && rem <= Number(d.batt_capacity_low)) cap += ' LOW';
+        } else {
+          cap = 'remaining capacity ' + rem;
+        }
+      }
+      return joinParts([d.batt != null ? Number(d.batt).toFixed(2) + ' V' : null, cap], ', ');
+    } },
+  { label: 'Sonde status', render: d => {
+      if (d.sonde_status == null) return null;
+      const v = Number(d.sonde_status);
+      return joinParts([
+        (v & 0x0001) ? 'flight mode' : 'start phase',
+        (v & 0x0001) ? ((v & 0x0002) ? 'descending' : 'ascending') : null,
+        (v & 0x0020) ? 'self-check' : null,
+        (v & 0x1000) ? 'VBAT too low' : 'VBAT ok',
+        (v & 0x0800) ? 'VBATmin check on' : null,
+        '0x' + v.toString(16).toUpperCase().padStart(4, '0'),
+      ], ', ');
+    } },
+  { label: 'PCB ref. temperature / Humidity heating', render: d => joinParts(
+      [d.ref_temp != null ? Number(d.ref_temp) + ' \u00b0C' : null,
+       d.heating_pwm != null ? 'PWM ' + Number(d.heating_pwm) + '/1000' : null], ', ') },
+  { label: 'CPU / Radio temperature', render: d => joinParts(
+      [d.cpu_temp != null ? Number(d.cpu_temp) + ' \u00b0C CPU' : null,
+       d.radio_temp != null ? Number(d.radio_temp) + ' \u00b0C Si4032' : null], ', ') },
+  { label: 'Launch altitude', render: d => {
+      if (d.launch_alt == null) return null;
+      const lat = d.first_latitude != null ? d.first_latitude : d.lat;
+      const h = rs41LaunchAltEllipsoid(Number(d.launch_alt), lat);
+      return h != null ? '\u2248 ' + Math.round(h) + ' m (ellipsoid)' : Number(d.launch_alt) + ' m (sphere R=6371.008 km)';
+    } },
+  { label: 'Flight mode', render: d => d.flightmode_height != null && Number(d.flightmode_height) > 0
+      ? 'since ' + Number(d.flightmode_height) + ' m above launch site' : null },
+  { label: 'Power level / SW resets', render: d => joinParts(
+      [d.power_level != null ? 'power ' + Number(d.power_level)
+         : (d.tx_power_raw != null ? 'power ' + Number(d.tx_power_raw) : null),
+       d.sw_resets != null ? Number(d.sw_resets) + ' resets' : null], ', ') },
+  { label: 'GPS (UBX) packets', render: d => joinParts(
+      [d.ubx_discarded != null ? Number(d.ubx_discarded) + ' discarded' : null,
+       d.ubx_missing != null ? Number(d.ubx_missing) + 'x essential missing' : null], ', ') },
+  { label: 'Kill countdown', render: d => d.bt != null && d.bt > 0 && d.bt < 65535
+      ? 'kill in ' + fmtHoursMinutes(Number(d.bt)) + ' (' + Number(d.bt) + ' s)' : null },
+  { label: 'Burst-kill timer (set)', render: d => d.burstkilltimer != null && d.burstkilltimer > 0
+      ? d.burstkilltimer + ' s (' + (d.burstkilltimer / 60).toFixed(1) + ' min)' : null },
+  { label: 'Kill timer', render: d => {
+      if (d.killtimer == null) return null;
+      if (d.killtimer >= 65535) return 'off';
+      return d.killtimer + ' s (' + (d.killtimer / 60).toFixed(1) + ' min)';
     } },
   { label: 'Mainboard / Firmware', render: d => {
       if (!d.type || String(d.type).toUpperCase().indexOf('RS41') === -1) return null;
       return joinParts(
         [fmt1(d.rs41_mainboard),
+         d.rs41_mainboard_serial ? 'SN ' + d.rs41_mainboard_serial : null,
          d.rs41_mainboard_fw != null ? 'FW ' + d.rs41_mainboard_fw : null], ', ');
     } },
+  { label: 'Pressure sensor serial', render: d => d.rs41_pressure_serial || null },
   { label: 'Aux data', render: d => fmt1(d.aux) },
   { label: 'Ozone: pump temperature', render: d => d.o3_pump_temperature_c != null ? Number(d.o3_pump_temperature_c).toFixed(2) + ' °C' : null },
   { label: 'Ozone: sensor current', render: d => d.o3_current_ua != null ? Number(d.o3_current_ua).toFixed(4) + ' µA' : null },
@@ -1523,9 +2070,12 @@ const SONDE_DETAIL_ROWS = [
 
 const SONDE_DETAIL_CONSUMED_KEYS = new Set([
   'serial', 'type', 'wsrx_frequency', 'encrypted', 'frame', 'datetime', 'ref_datetime', 'ref_position',
-  'first_time', 'modified', 'frames', 'distance_km', 'bearing_deg', 'elevation_deg', 'lat', 'lon', 'first_altitude', 'alt', 'altitude',
+  'first_time', 'modified', 'frames', 'distance_km', 'bearing_deg', 'elevation_deg', 'lat', 'lon', 'first_altitude', 'first_latitude', 'alt', 'altitude',
   'vel_h', 'heading', 'vel_v', 'sats', 'sat', 'temp', 'humidity', 'pressure', 'batt',
-  'burstkilltimer', 'bt', 'aux', 'rs41_mainboard', 'rs41_mainboard_fw', 'tx_power_raw',
+  'burstkilltimer', 'killtimer', 'bt', 'aux', 'cpu_temp', 'batt_capacity',
+  'radio_temp', 'launch_alt', 'flightmode_height', 'power_level', 'sw_resets', 'ubx_discarded', 'ubx_missing', 'sonde_status',
+  'status_0B', 'ref_temp', 'error_log', 'heating_pwm', 'batt_capacity_fresh', 'batt_capacity_low',
+  'rs41_mainboard_serial', 'rs41_pressure_serial', 'rs41_mainboard', 'rs41_mainboard_fw', 'tx_power_raw',
   'o3_instrument_number', 'o3_pump_temperature_c', 'o3_current_ua', 'o3_battery_v', 'o3_pump_current_ma', 'o3_external_v',
 ]);
 
@@ -1536,6 +2086,8 @@ function openSondeDetail(serial) {
   if (title) title.textContent = 'Radiosonde ' + serial;
   const mapLink = document.getElementById('sondeMapLink');
   if (mapLink) mapLink.href = 'https://www.wettersonde.net/map.php?sonde=' + encodeURIComponent(serial);
+  const scroller = dialog.querySelector('.sonde-detail-scroll');
+  if (scroller) scroller.scrollTop = 0;
   if (typeof dialog.showModal === 'function') dialog.showModal();
   else dialog.setAttribute('open', '');
   loadSondeDetail(serial);
@@ -1604,7 +2156,6 @@ window.addEventListener('resize', () => { if (lastSpectrum) drawSpectrum(lastSpe
     e.stopPropagation();
     setOpen(!actionsEl.classList.contains('open'));
   });
-
 
   actionsEl.addEventListener('click', (e) => {
     if (e.target.tagName === 'BUTTON') setOpen(false);
@@ -1690,7 +2241,7 @@ function initSpectrumTooltip() {
 
 const UPDATE_CHECK_URL = 'https://raw.githubusercontent.com/DO2JMG/wsrx/main/src/config.h';
 const UPDATE_REPO_URL = 'https://github.com/DO2JMG/wsrx';
-const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // every 6 hours
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 let localVersion = null;
 
@@ -1713,7 +2264,6 @@ async function checkForUpdate() {
       el.hidden = true;
     }
   } catch (e) {
-    // No internet connection or GitHub unreachable - just don't show anything
   }
 }
 
@@ -1733,4 +2283,4 @@ setInterval(checkForUpdate, UPDATE_CHECK_INTERVAL_MS);
 
 initSpectrumTooltip();
 loadVersion();
-refreshLoop(); // also does the first refresh right away
+refreshLoop();
