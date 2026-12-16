@@ -163,18 +163,6 @@ cd ~/wsrx
 ./update.sh
 ```
 
-Automatically delete radiosondes that are older than 24 hours. Add a cronjob.
-
-```
-crontab -e
-```
-
-
-```
-0 * * * * find /home/<username>/wsrx/logs/sondes -name "*.json" -mtime +1 -delete
-0 3 * * * truncate -s 0 /home/<username>/wsrx/logs/wsrx.log
-```
-
 <br><br>
 
 ## Installing KA9Q Radio
