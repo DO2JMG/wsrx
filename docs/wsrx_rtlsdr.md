@@ -1,6 +1,36 @@
 # wsrx and ka9q installation with RTL-SDR, 
 # using more than one rtl-sdr
 
+## Installing rtl-sdr
+
+Next, the original drivers for the SDR devices must be disabled and prevented from loading again. To do this, create a blacklist file. This guide uses nano as the editor, but you can use any editor you prefer
+
+```
+sudo nano /etc/modprobe.d/sdr-blacklist.conf
+```
+Add the following content to the file.
+
+```
+blacklist dvb_usb_rtl28xxu
+blacklist rtl2832
+blacklist rtl2830
+blacklist dvb_usb_rtl2832u
+blacklist dvb_usb_v2
+blacklist dvb_core
+
+```
+Now install the SDR drivers from the package repository.
+```
+sudo apt-get install rtl-sdr
+sudo wget -O /etc/udev/rules.d/20-rtlsdr.rules https://raw.githubusercontent.com/osmocom/rtl-sdr/master/rtl-sdr.rules
+```
+
+The basic preparation is now complete. Reboot the Raspberry Pi and log in again afterwards.
+
+```
+sudo reboot now
+```
+
 ## Installing KA9Q Radio
 
 KA9Q Radio is used as the SDR backend. The example below builds KA9Q from source and installs it system-wide.
@@ -47,8 +77,9 @@ description = "rtl_1"
 gain = 38.0
 bias = false
 agc = false
-samprate = 2048000
-serial = 00000102 # Change serial
+frequency = 403m0         # Important set the center frequency
+samprate = 2400000
+serial = 00000102         # Change serial
 ```
 
 Second rtl-sdr
@@ -68,8 +99,9 @@ description = "rtl_2"
 gain = 38.0
 bias = false
 agc = false
-samprate = 2048000
-serial = 00000102 # Change serial
+frequency = 405m0           # Important set the center frequency
+samprate = 2400000
+serial = 00000102           # Change serial
 ```
 
 Enable and start KA9Q:
