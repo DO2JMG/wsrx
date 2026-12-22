@@ -1564,8 +1564,8 @@ static void applyDecoderChannelSettings(Config& chcfg, const std::string& decode
         chcfg.ka9q_high_hz = 45000;
     }
     if (decoder_name == "rs41" || decoder_name == "dfm") {
-        chcfg.ka9q_low_hz = -3000;
-        chcfg.ka9q_high_hz = 3000;
+        chcfg.ka9q_low_hz = -4000;
+        chcfg.ka9q_high_hz = 4000;
     }
     if (decoder_name == "m10" || decoder_name == "m20") {
         chcfg.ka9q_low_hz = -12000;
