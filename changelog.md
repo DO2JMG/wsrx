@@ -1,3 +1,7 @@
+Version 0.1.13
+- Waterfall added
+- Minor details in the web interface
+
 Version 0.1.12
 - Add decoder iMet-54 / iMet-50
 - rs41mod: kill timers, battery capacity, temperatures, sonde status and more
