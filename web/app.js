@@ -219,12 +219,12 @@ function drawSpectrum(spec, peaksDoc) {
 
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = getThemeColor('--plot-bg', '#0c1828');
+  ctx.fillStyle = getThemeColor('--spec-bg', '#000000');
   ctx.fillRect(0, 0, w, h);
 
   const points = spec && Array.isArray(spec.points) ? spec.points : [];
   if (!points.length) {
-    ctx.fillStyle = getThemeColor('--plot-empty-text', '#8b949e');
+    ctx.fillStyle = getThemeColor('--spec-empty-text', '#8b949e');
     ctx.font = `${13 * dpr}px system-ui`;
     ctx.fillText(spec && spec.error ? spec.error : 'No live spectrum available yet', 14 * dpr, 28 * dpr);
     info.textContent = 'Live spectrum: no data';
@@ -235,7 +235,7 @@ function drawSpectrum(spec, peaksDoc) {
 
   const padL = 48 * dpr;
   const padR = 16 * dpr;
-  const padT = 20 * dpr;
+  const padT = 30 * dpr;
   const padB = 40 * dpr;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
@@ -272,13 +272,13 @@ function drawSpectrum(spec, peaksDoc) {
   const x = f => padL + (f - minF) / (maxF - minF || 1) * plotW;
   const y = p => padT + (maxP - p) / (maxP - minP || 1) * plotH;
 
-  const gridColor = getThemeColor('--plot-grid', '#507ba8');
-  const axisTextColor = getThemeColor('--plot-axis-text', '#507ba8');
-  const lineColor = getThemeColor('--plot-line', '#507ba8');
-  const triggerColor = getThemeColor('--plot-trigger', '#bf702b');
-  const peakColor = getThemeColor('--plot-peak', '#83c1ee');
-  const peakLineColor = getThemeColor('--plot-peak-line', '#296481');
-  const axisTitleColor = getThemeColor('--axis-title', '#c9d1d9');
+  const gridColor = getThemeColor('--spec-grid', '#507ba8');
+  const axisTextColor = getThemeColor('--spec-axis-text', '#507ba8');
+  const lineColor = getThemeColor('--spec-line', '#507ba8');
+  const triggerColor = getThemeColor('--spec-trigger', '#bf702b');
+  const peakColor = getThemeColor('--spec-peak', '#83c1ee');
+  const peakLineColor = getThemeColor('--spec-peak-line', '#296481');
+  const axisTitleColor = getThemeColor('--spec-axis-title', '#c9d1d9');
 
   ctx.strokeStyle = gridColor;
   ctx.lineWidth = 1 * dpr;
@@ -345,6 +345,31 @@ function drawSpectrum(spec, peaksDoc) {
 
   drawActiveChannelMarkers(ctx, activeChannelDetails.length ? activeChannelDetails : activeChannelFreqs, minF, maxF, padL, padT, plotW, plotH, dpr);
 
+  const legend = [
+    { label: 'Power (dB)', stroke: lineColor, fill: 'transparent', dash: false },
+    { label: 'Threshold', stroke: triggerColor, fill: 'transparent', dash: true },
+    { label: 'Peaks', stroke: peakColor, fill: peakColor, dash: false }
+  ];
+  ctx.font = `${12 * dpr}px system-ui`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const boxW = 22 * dpr, boxH = 11 * dpr, gapIn = 6 * dpr, gapOut = 16 * dpr;
+  const legendW = legend.reduce((acc, it) => acc + boxW + gapIn + ctx.measureText(it.label).width, 0) + gapOut * (legend.length - 1);
+  let lx = padL + (plotW - legendW) / 2;
+  const ly = 14 * dpr;
+  for (const it of legend) {
+    ctx.fillStyle = it.fill;
+    ctx.fillRect(lx, ly - boxH / 2, boxW, boxH);
+    ctx.strokeStyle = it.stroke;
+    ctx.lineWidth = 1 * dpr;
+    if (it.dash) ctx.setLineDash([3 * dpr, 2 * dpr]);
+    ctx.strokeRect(lx + 0.5, ly - boxH / 2 + 0.5, boxW - 1, boxH - 1);
+    ctx.setLineDash([]);
+    ctx.fillStyle = axisTitleColor;
+    ctx.fillText(it.label, lx + boxW + gapIn, ly);
+    lx += boxW + gapIn + ctx.measureText(it.label).width + gapOut;
+  }
+
   lastPlotMeta = { points, minF, maxF, padL, padT, plotW, plotH, dpr };
 
   ctx.fillStyle = axisTitleColor;
@@ -375,6 +400,38 @@ function drawSpectrum(spec, peaksDoc) {
 
 const spectrumBinSmoothed = new Map();
 
+const SPECTRUM_MIN_PEAK_HZ = 1500;
+
+function removeNarrowSpikes(points, minWidthHz) {
+  if (!Array.isArray(points) || points.length < 3 || !(minWidthHz > 0)) return points;
+  const steps = [];
+  for (let i = 1; i < points.length; i++) {
+    const d = (points[i][0] - points[i - 1][0]) * 1e6;
+    if (d > 0) steps.push(d);
+  }
+  if (!steps.length) return points;
+  steps.sort((a, b) => a - b);
+  const binHz = steps[Math.floor(steps.length / 2)];
+  const k = Math.round(minWidthHz / binHz);
+  if (k < 2) return points;
+  const a = Math.floor((k - 1) / 2);
+  const b = k - 1 - a;
+  const n = points.length;
+  const eroded = new Array(n);
+  for (let i = 0; i < n; i++) {
+    let m = Infinity;
+    for (let j = Math.max(0, i - a); j <= Math.min(n - 1, i + b); j++) if (points[j][1] < m) m = points[j][1];
+    eroded[i] = m;
+  }
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    let m = -Infinity;
+    for (let j = Math.max(0, i - b); j <= Math.min(n - 1, i + a); j++) if (eroded[j] > m) m = eroded[j];
+    out[i] = [points[i][0], Math.min(points[i][1], m)];
+  }
+  return out;
+}
+
 function smoothSpectrumPoints(points) {
   const alpha = 0.35;
   const seen = new Set();
@@ -401,7 +458,7 @@ async function refreshSpectrum() {
       getJson('/api/peaks')
     ]);
     if (spec && Array.isArray(spec.points) && spec.points.length) {
-      spec.points = smoothSpectrumPoints(spec.points);
+      spec.points = smoothSpectrumPoints(removeNarrowSpikes(spec.points, SPECTRUM_MIN_PEAK_HZ));
     }
     lastSpectrum = spec;
     lastPeaks = peaks;
@@ -2281,6 +2338,322 @@ async function loadVersion() {
 
 setInterval(checkForUpdate, UPDATE_CHECK_INTERVAL_MS);
 
+const WF_RANGE_DB = 35;
+const WF_PAD_L = 48;
+const WF_PAD_R = 16;
+let wfSource = null;
+let wfDisabled = false;
+let wfLevelLow = null;
+let wfMap = null;
+let wfRowTimes = [];
+let wfRowH = 1;
+let wfRates = [];
+let wfLastFrame = null;
+let wfState = 'connecting';
+let wfHistory = [];
+let wfZoom = 4;
+let wfHover = null;
+const WF_LENS_W = 260;
+const WF_LENS_H = 170;
+const WF_PALETTE = (() => {
+  const stops = [
+    [0.00, [0, 0, 16]],
+    [0.15, [0, 0, 90]],
+    [0.35, [0, 70, 200]],
+    [0.50, [0, 170, 220]],
+    [0.65, [40, 200, 70]],
+    [0.78, [240, 220, 40]],
+    [0.90, [240, 70, 20]],
+    [1.00, [255, 255, 255]]
+  ];
+  const pal = new Uint8ClampedArray(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let k = 0;
+    while (k < stops.length - 2 && t > stops[k + 1][0]) k++;
+    const [t0, c0] = stops[k];
+    const [t1, c1] = stops[k + 1];
+    const u = Math.max(0, Math.min(1, (t - t0) / (t1 - t0)));
+    for (let j = 0; j < 3; j++) pal[i * 3 + j] = c0[j] + (c1[j] - c0[j]) * u;
+  }
+  return pal;
+})();
+
+function wfSetInfo(text) {
+  const el = document.getElementById('waterfallInfo');
+  if (el) el.innerHTML = text;
+}
+
+function wfUpdateInfo() {
+  if (wfDisabled) { wfSetInfo('Waterfall: disabled in config.ini ([waterfall] enabled = false)'); return; }
+  if (wfState === 'live' && wfLastFrame) {
+    const rate = wfRates.length > 1 ? (wfRates.length - 1) / ((wfRates[wfRates.length - 1] - wfRates[0]) / 1000) : 0;
+    wfSetInfo(`Waterfall: <span class="scanner-value">live</span> | ` +
+      `<span class="scanner-value">${rate ? rate.toFixed(1) : '-'}</span> lines/s | ` +
+      `<span class="scanner-value">${wfLastFrame.f0.toFixed(3)}</span> - <span class="scanner-value">${wfLastFrame.f1.toFixed(3)}</span> MHz`);
+    return;
+  }
+  wfSetInfo(`Waterfall: ${escapeHtml(wfState)}`);
+}
+
+function wfDecode(b64) {
+  const s = atob(b64);
+  const a = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+  return a;
+}
+
+function wfResetCanvas(canvas, ctx, w, h) {
+  ctx.fillStyle = getThemeColor('--spec-bg', '#000000');
+  ctx.fillRect(0, 0, w, h);
+  wfRowTimes = [];
+  wfHistory = [];
+  wfMap = null;
+}
+
+function wfColorIndex(db, low) {
+  return Math.max(0, Math.min(255, Math.round((db - low) * 255 / WF_RANGE_DB)));
+}
+
+function wfDrawLens() {
+  const lens = document.getElementById('waterfallLens');
+  const canvas = document.getElementById('waterfallCanvas');
+  if (!lens || !canvas) return;
+  if (!wfHover || !wfHistory.length || !wfMap) { lens.style.display = 'none'; return; }
+  const rect = canvas.getBoundingClientRect();
+  const plotW = rect.width - WF_PAD_L - WF_PAD_R;
+  const { mx, my } = wfHover;
+  if (mx < WF_PAD_L || mx > WF_PAD_L + plotW || my < 0 || my > rect.height) { lens.style.display = 'none'; return; }
+  const dpr = window.devicePixelRatio || 1;
+  const lc = lens.querySelector('canvas');
+  const lw = Math.round(WF_LENS_W * dpr), lh = Math.round(WF_LENS_H * dpr);
+  if (lc.width !== lw || lc.height !== lh) { lc.width = lw; lc.height = lh; }
+  const ctx = lc.getContext('2d');
+  const span = wfMap.maxF - wfMap.minF;
+  const fCenter = wfMap.minF + (mx - WF_PAD_L) / plotW * span;
+  const fHalf = (WF_LENS_W / wfZoom) / plotW * span / 2;
+  const f0 = fCenter - fHalf, f1 = fCenter + fHalf;
+  const rowCss = wfRowH / dpr;
+  const rowCenter = my / rowCss;
+  const rowsHalf = (WF_LENS_H / wfZoom) / rowCss / 2;
+  const img = ctx.createImageData(lw, lh);
+  const px = img.data;
+  const bg = [0, 0, 0];
+  const colIdx = new Float64Array(lw);
+  for (let x = 0; x < lw; x++) colIdx[x] = f0 + (x + 0.5) / lw * (f1 - f0);
+  const fStep = (f1 - f0) / lw;
+  for (let y = 0; y < lh; y++) {
+    const row = Math.floor(rowCenter - rowsHalf + (y + 0.5) / lh * rowsHalf * 2);
+    const fr = row >= 0 ? wfHistory[row] : null;
+    for (let x = 0; x < lw; x++) {
+      let r = bg[0], g = bg[1], b = bg[2];
+      if (fr) {
+        const n = fr.data.length;
+        const sc = (n - 1) / (fr.f1 - fr.f0);
+        let a = Math.round((colIdx[x] - fStep / 2 - fr.f0) * sc);
+        let c = Math.round((colIdx[x] + fStep / 2 - fr.f0) * sc);
+        if (c >= 0 && a <= n - 1) {
+          a = Math.max(0, a); c = Math.min(n - 1, Math.max(a, c));
+          let m = 0;
+          for (let i = a; i <= c; i++) if (fr.data[i] > m) m = fr.data[i];
+          const ci = wfColorIndex(fr.base + m * fr.step, fr.low);
+          r = WF_PALETTE[ci * 3]; g = WF_PALETTE[ci * 3 + 1]; b = WF_PALETTE[ci * 3 + 2];
+        }
+      }
+      const o = (y * lw + x) * 4;
+      px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3 * dpr, 3 * dpr]);
+  ctx.beginPath();
+  ctx.moveTo(lw / 2 + 0.5, 0); ctx.lineTo(lw / 2 + 0.5, lh);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const tickKhz = [1, 2, 5, 10, 20, 50, 100, 200, 500].find(k => (k / 1000) / (f1 - f0) * lw >= 45 * dpr) || 1000;
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.font = `${Math.round(10 * dpr)}px sans-serif`;
+  ctx.textAlign = 'center';
+  const tStep = tickKhz / 1000;
+  const kMax = Math.floor(fHalf / tStep);
+  for (let k = -kMax; k <= kMax; k++) {
+    if (k === 0) continue;
+    const x = lw / 2 + (k * tStep) / (f1 - f0) * lw;
+    ctx.fillRect(Math.round(x), lh - 5 * dpr, 1, 5 * dpr);
+    ctx.fillText(`${k > 0 ? '+' : '-'}${Math.abs(k) * tickKhz}k`, x, lh - 7 * dpr);
+  }
+  const rowAt = wfHistory[Math.floor(rowCenter)];
+  const ago = rowAt ? `${Math.max(0, (Date.now() - rowAt.t) / 1000).toFixed(0)} s ago` : '';
+  let dbText = '';
+  if (rowAt) {
+    const n = rowAt.data.length;
+    const i = Math.round((fCenter - rowAt.f0) / (rowAt.f1 - rowAt.f0) * (n - 1));
+    if (i >= 0 && i < n) dbText = ` | ${(rowAt.base + rowAt.data[i] * rowAt.step).toFixed(1)} dB`;
+  }
+  lens.querySelector('.wf-lens-label').textContent = `${fCenter.toFixed(4)} MHz${dbText} | ${ago} | ${wfZoom}x`;
+  const wrap = lens.parentElement.getBoundingClientRect();
+  let left = mx + 18, top = my - WF_LENS_H - 30;
+  if (left + WF_LENS_W + 4 > wrap.width) left = mx - WF_LENS_W - 18;
+  if (top < 0) top = my + 18;
+  lens.style.left = `${Math.max(0, left)}px`;
+  lens.style.top = `${top}px`;
+  lens.style.display = 'block';
+}
+
+function wfDrawFrame(frame) {
+  const canvas = document.getElementById('waterfallCanvas');
+  if (!canvas) return;
+  const prevW = canvas.width, prevH = canvas.height;
+  const { w, h, dpr } = resizeCanvas(canvas, 320, 80);
+  const ctx = canvas.getContext('2d');
+  if (w !== prevW || h !== prevH || !wfRowTimes.length) wfResetCanvas(canvas, ctx, w, h);
+
+  const data = wfDecode(frame.d);
+  const n = data.length;
+  if (n < 2) return;
+
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) hist[data[i]]++;
+  let acc = 0, q25 = 0;
+  for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= n * 0.25) { q25 = i; break; } }
+  const noiseDb = frame.base + q25 * frame.step;
+  const target = noiseDb - 3;
+  wfLevelLow = wfLevelLow === null ? target : wfLevelLow + (target - wfLevelLow) * 0.08;
+
+  const padL = Math.round(WF_PAD_L * dpr);
+  const padR = Math.round(WF_PAD_R * dpr);
+  const plotW = Math.max(1, w - padL - padR);
+  let minF = frame.f0, maxF = frame.f1;
+  if (lastPlotMeta && Math.abs(lastPlotMeta.minF - frame.f0) < 0.01 && Math.abs(lastPlotMeta.maxF - frame.f1) < 0.01) {
+    minF = lastPlotMeta.minF;
+    maxF = lastPlotMeta.maxF;
+  }
+  const key = `${plotW}|${n}|${frame.f0}|${frame.f1}|${minF}|${maxF}`;
+  if (wfMap && (Math.abs(wfMap.minF - minF) > 1e-6 || Math.abs(wfMap.maxF - maxF) > 1e-6)) {
+    wfResetCanvas(canvas, ctx, w, h);
+  }
+  if (!wfMap || wfMap.key !== key) {
+    const lo = new Int32Array(plotW), hi = new Int32Array(plotW);
+    const span = (frame.f1 - frame.f0) || 1;
+    for (let x = 0; x < plotW; x++) {
+      const fa = minF + (x / plotW) * (maxF - minF);
+      const fb = minF + ((x + 1) / plotW) * (maxF - minF);
+      let a = Math.floor((fa - frame.f0) / span * (n - 1));
+      let b = Math.ceil((fb - frame.f0) / span * (n - 1));
+      if (b < 0 || a > n - 1) { lo[x] = -1; hi[x] = -1; continue; }
+      a = Math.max(0, a); b = Math.min(n - 1, Math.max(a, b));
+      lo[x] = a; hi[x] = b;
+    }
+    wfMap = { key, lo, hi, minF, maxF };
+  }
+
+  wfRowH = Math.max(1, Math.round(dpr));
+  ctx.drawImage(canvas, 0, 0, w, h - wfRowH, 0, wfRowH, w, h - wfRowH);
+  ctx.fillStyle = getThemeColor('--spec-bg', '#000000');
+  ctx.fillRect(0, 0, w, wfRowH);
+
+  const img = ctx.createImageData(plotW, wfRowH);
+  const px = img.data;
+  for (let x = 0; x < plotW; x++) {
+    let r = 0, g = 0, b = 0;
+    if (wfMap.lo[x] >= 0) {
+      let m = 0;
+      for (let i = wfMap.lo[x]; i <= wfMap.hi[x]; i++) if (data[i] > m) m = data[i];
+      const db = frame.base + m * frame.step;
+      const c = wfColorIndex(db, wfLevelLow);
+      r = WF_PALETTE[c * 3]; g = WF_PALETTE[c * 3 + 1]; b = WF_PALETTE[c * 3 + 2];
+    }
+    for (let y = 0; y < wfRowH; y++) {
+      const o = (y * plotW + x) * 4;
+      px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, padL, 0);
+
+  const now = Date.now();
+  wfHistory.unshift({ data, base: frame.base, step: frame.step, f0: frame.f0, f1: frame.f1, low: wfLevelLow, t: now });
+  wfRowTimes.unshift(now);
+  const maxRows = Math.ceil(h / wfRowH) + 1;
+  if (wfRowTimes.length > maxRows) wfRowTimes.length = maxRows;
+  if (wfHistory.length > maxRows) wfHistory.length = maxRows;
+  wfRates.push(now);
+  while (wfRates.length > 2 && now - wfRates[0] > 5000) wfRates.shift();
+  wfLastFrame = frame;
+  wfState = 'live';
+  if (wfHover) wfDrawLens();
+}
+
+function wfStart() {
+  if (wfSource || wfDisabled || document.hidden || typeof EventSource === 'undefined') return;
+  if (!document.getElementById('waterfallCanvas')) return;
+  wfState = 'connecting';
+  wfUpdateInfo();
+  wfSource = new EventSource('/api/waterfall');
+  wfSource.onmessage = ev => {
+    try { wfDrawFrame(JSON.parse(ev.data)); } catch (e) {   }
+  };
+  wfSource.addEventListener('status', ev => {
+    let st = {};
+    try { st = JSON.parse(ev.data); } catch (e) {   }
+    if (st.disabled) {
+      wfDisabled = true;
+      wfStop();
+      const wrap = document.getElementById('waterfallWrap');
+      if (wrap) wrap.style.display = 'none';
+    } else if (st.error) {
+      wfState = st.error;
+    } else if (st.state) {
+      wfState = st.state;
+    }
+    wfUpdateInfo();
+  });
+  wfSource.onerror = () => {
+    if (!wfSource) return;
+    wfState = 'connection lost, reconnecting';
+    wfUpdateInfo();
+  };
+}
+
+function wfStop() {
+  if (wfSource) { wfSource.close(); wfSource = null; }
+}
+
+function initWaterfall() {
+  const canvas = document.getElementById('waterfallCanvas');
+  const tooltip = document.getElementById('waterfallTooltip');
+  if (!canvas) return;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) wfStop();
+    else wfStart();
+  });
+  window.addEventListener('resize', () => { wfRowTimes = []; });
+  setInterval(wfUpdateInfo, 1000);
+  canvas.addEventListener('mousemove', ev => {
+    const rect = canvas.getBoundingClientRect();
+    wfHover = { mx: ev.clientX - rect.left, my: ev.clientY - rect.top };
+    if (tooltip) tooltip.style.display = 'none';
+    wfDrawLens();
+  });
+  canvas.addEventListener('mouseleave', () => {
+    wfHover = null;
+    wfDrawLens();
+  });
+  canvas.addEventListener('wheel', ev => {
+    if (!wfHover) return;
+    ev.preventDefault();
+    const steps = [2, 3, 4, 6, 8, 12, 16];
+    let i = steps.indexOf(wfZoom);
+    if (i < 0) i = 2;
+    i = Math.max(0, Math.min(steps.length - 1, i + (ev.deltaY < 0 ? 1 : -1)));
+    wfZoom = steps[i];
+    wfDrawLens();
+  }, { passive: false });
+  wfStart();
+}
+
 initSpectrumTooltip();
+initWaterfall();
 loadVersion();
 refreshLoop();
