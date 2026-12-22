@@ -6,6 +6,8 @@ The software is still under development, and there may still be some bugs.
 
 The decoders were developed by rs1729, and the open-source code can be found on GitHub (https://github.com/rs1729/RS). Many thanks to him for his great work.
 
+wsrx uses KA9Q Multichannel SDR https://github.com/ka9q/ka9q-radio
+
 Thanks to the beta testers: Chrischan (AA1), Bernd (DL1XH), Carsten (BIOWL), and everyone else.
 
 What this software can do!
