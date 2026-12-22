@@ -13,6 +13,8 @@ What this software can do!
 - Send data to wettersonde.net via API
 - Send data to radiosondy.info or similar sites via APRS.
 - Send data via AXUDP to aprsmap or udpgate4
+- Waterfall in real time
+- Prediction from the wettersonde.net prediction server
 - Use radar to locate radiosondes in the sky
 - List of all detected radiosondes
 - Detailed information on each radiosonde
@@ -20,6 +22,8 @@ What this software can do!
 - Radiosondes are automatically detected
 - Simultaneous decoding of multiple radiosondes
 - Report RS41-SGM to wettersonde.net
+- Whitelist (Decoder always open)
+- Blacklist
 
 <img width="1157" height="711" alt="screen" src="https://github.com/DO2JMG/wsrx/blob/main/image/webinterface.jpg" />
 
