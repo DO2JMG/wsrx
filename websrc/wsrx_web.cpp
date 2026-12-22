@@ -32,6 +32,9 @@
 #include <optional>
 #include <set>
 #include <array>
+#include <condition_variable>
+#include <poll.h>
+#include <sys/time.h>
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -1822,6 +1825,553 @@ static std::string request_body(const std::string &request) {
     return body;
 }
 
+struct WfRadio {
+    std::string name;
+    std::string radio;
+    double min_mhz = 0.0;
+    double max_mhz = 0.0;
+};
+
+struct WfSettings {
+    bool enabled = true;
+    std::vector<WfRadio> radios;
+    int bin_hz = 1000;
+    double interval_sec = 0.2;
+    int max_bins = 8192;
+    double min_peak_hz = 1500.0;
+};
+
+static std::string ini_section_value(const std::string &ini_text, const std::string &section, const std::string &key) {
+    std::istringstream in(ini_text);
+    std::string line;
+    std::string current;
+    auto trim = [](std::string s) {
+        size_t a = s.find_first_not_of(" \t\r\n");
+        if (a == std::string::npos) return std::string();
+        size_t b = s.find_last_not_of(" \t\r\n");
+        return s.substr(a, b - a + 1);
+    };
+    while (std::getline(in, line)) {
+        size_t comment = line.find_first_of("#;");
+        if (comment != std::string::npos) line = line.substr(0, comment);
+        line = trim(line);
+        if (line.empty()) continue;
+        if (line.front() == '[' && line.back() == ']') {
+            current = trim(line.substr(1, line.size() - 2));
+            std::transform(current.begin(), current.end(), current.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            continue;
+        }
+        if (current != section) continue;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        if (trim(line.substr(0, eq)) != key) continue;
+        return trim(line.substr(eq + 1));
+    }
+    return "";
+}
+
+static double wf_to_double(const std::string &s, double fallback) {
+    if (s.empty()) return fallback;
+    try { return std::stod(s); } catch (...) { return fallback; }
+}
+
+static bool wf_to_bool(const std::string &s, bool fallback) {
+    if (s.empty()) return fallback;
+    std::string v = s;
+    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (v == "1" || v == "true" || v == "yes" || v == "on") return true;
+    if (v == "0" || v == "false" || v == "no" || v == "off") return false;
+    return fallback;
+}
+
+static WfSettings load_waterfall_settings(const App &app) {
+    WfSettings ws;
+    const std::string ini = read_file(app.config_file, 256 * 1024);
+    ws.enabled = wf_to_bool(ini_section_value(ini, "waterfall", "enabled"), true);
+    const int scan_bin = static_cast<int>(wf_to_double(ini_section_value(ini, "scan", "power_bin_hz"), 1000.0));
+    ws.bin_hz = static_cast<int>(wf_to_double(ini_section_value(ini, "waterfall", "bin_hz"), scan_bin));
+    ws.bin_hz = std::max(100, std::min(50000, ws.bin_hz));
+    const double interval_ms = wf_to_double(ini_section_value(ini, "waterfall", "interval_ms"), 200.0);
+    ws.interval_sec = std::max(0.1, std::min(5.0, interval_ms / 1000.0));
+    ws.min_peak_hz = std::max(0.0, std::min(50000.0, wf_to_double(ini_section_value(ini, "waterfall", "min_peak_hz"), 1500.0)));
+    ws.max_bins = static_cast<int>(std::max(256.0, std::min(16384.0, wf_to_double(ini_section_value(ini, "waterfall", "max_bins"), 8192.0))));
+    const double scan_min = wf_to_double(ini_section_value(ini, "scan", "min_mhz"), 400.0);
+    const double scan_max = wf_to_double(ini_section_value(ini, "scan", "max_mhz"), 406.0);
+    for (int i = 1; i <= 16; ++i) {
+        const std::string sec = "radio" + std::to_string(i);
+        const std::string radio = ini_section_value(ini, sec, "radio_name");
+        if (radio.empty()) continue;
+        WfRadio r;
+        r.name = ini_section_value(ini, sec, "name");
+        if (r.name.empty()) r.name = sec;
+        r.radio = radio;
+        r.min_mhz = wf_to_double(ini_section_value(ini, sec, "min_mhz"), scan_min);
+        r.max_mhz = wf_to_double(ini_section_value(ini, sec, "max_mhz"), scan_max);
+        if (r.max_mhz > r.min_mhz && r.min_mhz > 0.0) ws.radios.push_back(r);
+    }
+    if (ws.radios.empty()) {
+        WfRadio r;
+        r.name = "default";
+        r.radio = ini_section_value(ini, "ka9q", "radio_name");
+        if (r.radio.empty()) r.radio = "wettersonde.local";
+        r.min_mhz = scan_min;
+        r.max_mhz = scan_max;
+        if (r.max_mhz > r.min_mhz && r.min_mhz > 0.0) ws.radios.push_back(r);
+    }
+    std::sort(ws.radios.begin(), ws.radios.end(), [](const WfRadio &a, const WfRadio &b) { return a.min_mhz < b.min_mhz; });
+    return ws;
+}
+
+struct WfRow {
+    double start_hz = 0.0;
+    double stop_hz = 0.0;
+    std::vector<float> db;
+    bool valid = false;
+};
+
+struct WfProc {
+    pid_t pid = -1;
+    int fd = -1;
+    std::string buf;
+    WfRow row;
+    std::chrono::steady_clock::time_point started;
+    std::chrono::steady_clock::time_point last_line;
+};
+
+static std::mutex g_wf_mutex;
+static std::condition_variable g_wf_cv;
+static int g_wf_clients = 0;
+static bool g_wf_running = false;
+static uint64_t g_wf_seq = 0;
+static std::string g_wf_frame;
+static uint64_t g_wf_status_seq = 0;
+static std::string g_wf_status;
+static std::chrono::steady_clock::time_point g_wf_last_client = std::chrono::steady_clock::now();
+
+static void wf_set_status(const std::string &json) {
+    std::lock_guard<std::mutex> lock(g_wf_mutex);
+    if (json == g_wf_status) return;
+    g_wf_status = json;
+    ++g_wf_status_seq;
+    g_wf_cv.notify_all();
+}
+
+static std::string wf_base64(const std::vector<uint8_t> &in) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((in.size() + 2) / 3) * 4);
+    size_t i = 0;
+    for (; i + 2 < in.size(); i += 3) {
+        const uint32_t v = (static_cast<uint32_t>(in[i]) << 16) | (static_cast<uint32_t>(in[i + 1]) << 8) | in[i + 2];
+        out.push_back(tbl[(v >> 18) & 63]);
+        out.push_back(tbl[(v >> 12) & 63]);
+        out.push_back(tbl[(v >> 6) & 63]);
+        out.push_back(tbl[v & 63]);
+    }
+    if (i < in.size()) {
+        uint32_t v = static_cast<uint32_t>(in[i]) << 16;
+        if (i + 1 < in.size()) v |= static_cast<uint32_t>(in[i + 1]) << 8;
+        out.push_back(tbl[(v >> 18) & 63]);
+        out.push_back(tbl[(v >> 12) & 63]);
+        out.push_back(i + 1 < in.size() ? tbl[(v >> 6) & 63] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+static bool wf_parse_line(const std::string &line, WfRow &row) {
+    std::vector<std::string> f;
+    size_t pos = 0;
+    while (pos <= line.size()) {
+        size_t c = line.find(',', pos);
+        if (c == std::string::npos) c = line.size();
+        f.push_back(line.substr(pos, c - pos));
+        pos = c + 1;
+    }
+    if (f.size() < 7) return false;
+    try {
+        const double start_hz = std::stod(f[1]);
+        const double stop_hz = std::stod(f[2]);
+        const long n = std::stol(f[4]);
+        if (n <= 1 || stop_hz <= start_hz) return false;
+        std::vector<float> db;
+        db.reserve(f.size() - 5);
+        for (size_t i = 5; i < f.size(); ++i) {
+            const double v = std::stod(f[i]);
+            db.push_back(std::isfinite(v) ? static_cast<float>(v) : -200.0f);
+        }
+        if (db.size() < 2) return false;
+        row.start_hz = start_hz;
+        row.stop_hz = stop_hz;
+        row.db.swap(db);
+        row.valid = true;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+static std::vector<float> wf_remove_narrow(const std::vector<float> &db, double bin_hz, double min_width_hz) {
+    const size_t n = db.size();
+    if (n < 3 || !(bin_hz > 0.0) || !(min_width_hz > 0.0)) return db;
+    const long k = std::lround(min_width_hz / bin_hz);
+    if (k < 2) return db;
+    const long a = (k - 1) / 2;
+    const long b = k - 1 - a;
+    std::vector<float> eroded(n);
+    for (long i = 0; i < static_cast<long>(n); ++i) {
+        float m = db[static_cast<size_t>(i)];
+        for (long j = std::max(0L, i - a); j <= std::min(static_cast<long>(n) - 1, i + b); ++j) m = std::min(m, db[static_cast<size_t>(j)]);
+        eroded[static_cast<size_t>(i)] = m;
+    }
+    std::vector<float> out(n);
+    for (long i = 0; i < static_cast<long>(n); ++i) {
+        float m = eroded[static_cast<size_t>(i)];
+        for (long j = std::max(0L, i - b); j <= std::min(static_cast<long>(n) - 1, i + a); ++j) m = std::max(m, eroded[static_cast<size_t>(j)]);
+        out[static_cast<size_t>(i)] = std::min(db[static_cast<size_t>(i)], m);
+    }
+    return out;
+}
+
+static std::string wf_build_frame(const std::vector<WfProc> &procs, int max_bins, double min_peak_hz, uint64_t seq) {
+    double f0 = 0.0, f1 = 0.0;
+    size_t total = 0;
+    bool any = false;
+    for (const auto &p : procs) {
+        if (!p.row.valid) continue;
+        if (!any) { f0 = p.row.start_hz; f1 = p.row.stop_hz; any = true; }
+        f0 = std::min(f0, p.row.start_hz);
+        f1 = std::max(f1, p.row.stop_hz);
+        total += p.row.db.size();
+    }
+    if (!any || f1 <= f0) return "";
+    const size_t n = std::max<size_t>(2, std::min<size_t>(static_cast<size_t>(max_bins), total));
+    std::vector<float> out(n, -1000.0f);
+    for (const auto &p : procs) {
+        if (!p.row.valid) continue;
+        const size_t m = p.row.db.size();
+        const std::vector<float> clean = wf_remove_narrow(p.row.db, (p.row.stop_hz - p.row.start_hz) / static_cast<double>(m - 1), min_peak_hz);
+        for (size_t i = 0; i < m; ++i) {
+            const double f = p.row.start_hz + (p.row.stop_hz - p.row.start_hz) * static_cast<double>(i) / static_cast<double>(m - 1);
+            long k = std::lround((f - f0) / (f1 - f0) * static_cast<double>(n - 1));
+            if (k < 0 || k >= static_cast<long>(n)) continue;
+            if (clean[i] > out[static_cast<size_t>(k)]) out[static_cast<size_t>(k)] = clean[i];
+        }
+    }
+    float lo = 1e9f;
+    for (size_t i = 0; i < n; ++i) {
+        if (out[i] <= -999.0f) {
+            if (i > 0) out[i] = out[i - 1];
+        } else if (out[i] < lo) {
+            lo = out[i];
+        }
+    }
+    if (out[0] <= -999.0f) {
+        for (size_t i = 1; i < n; ++i) if (out[i] > -999.0f) { for (size_t j = 0; j < i; ++j) out[j] = out[i]; break; }
+    }
+    if (lo > 1e8f) return "";
+    const double base = std::floor(lo) - 1.0;
+    std::vector<uint8_t> q(n);
+    for (size_t i = 0; i < n; ++i) {
+        const double v = std::round((out[i] - base) * 2.0);
+        q[i] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, v)));
+    }
+    std::ostringstream js;
+    js << std::fixed << std::setprecision(6)
+       << "{\"seq\":" << seq
+       << ",\"f0\":" << f0 / 1e6
+       << ",\"f1\":" << f1 / 1e6
+       << std::setprecision(1)
+       << ",\"base\":" << base
+       << ",\"step\":0.5,\"n\":" << n
+       << ",\"d\":\"" << wf_base64(q) << "\"}";
+    return js.str();
+}
+
+static bool wf_spawn(const WfSettings &ws, const WfRadio &r, WfProc &p) {
+    const double start_hz = std::round(r.min_mhz * 1e6);
+    const double stop_hz = std::round(r.max_mhz * 1e6);
+    const double center_hz = (start_hz + stop_hz) / 2.0;
+    long bins = static_cast<long>(std::floor((stop_hz - start_hz) / ws.bin_hz)) + 1;
+    if (bins < 8) bins = 8;
+    const std::string ssrc = std::to_string(std::llround(center_hz / 1000.0)) + "23";
+    const std::string center = std::to_string(std::llround(center_hz));
+    const std::string bin_hz = std::to_string(ws.bin_hz);
+    const std::string nbins = std::to_string(bins);
+    std::ostringstream iv;
+    iv << std::setprecision(3) << ws.interval_sec;
+    const std::string interval = iv.str();
+
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return false;
+    const pid_t pid = fork();
+    if (pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return false;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        dup2(pipefd[1], STDOUT_FILENO);
+        const int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            dup2(devnull, STDERR_FILENO);
+        }
+        for (int fd = 3; fd < 1024; ++fd) close(fd);
+        const char *args_stdbuf[] = {"stdbuf", "-oL", "powers", r.radio.c_str(), "-f", center.c_str(), "-w", bin_hz.c_str(),
+                                     "-b", nbins.c_str(), "-i", interval.c_str(), "-c", "2000000000", "-s", ssrc.c_str(), nullptr};
+        execvp("stdbuf", const_cast<char *const *>(args_stdbuf));
+        execvp("powers", const_cast<char *const *>(args_stdbuf + 2));
+        _exit(127);
+    }
+    setpgid(pid, pid);
+    close(pipefd[1]);
+    fcntl(pipefd[0], F_SETFL, fcntl(pipefd[0], F_GETFL) | O_NONBLOCK);
+    fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
+    p.pid = pid;
+    p.fd = pipefd[0];
+    p.buf.clear();
+    p.row = WfRow{};
+    p.started = std::chrono::steady_clock::now();
+    p.last_line = p.started;
+    return true;
+}
+
+static void wf_kill(WfProc &p) {
+    if (p.fd >= 0) { close(p.fd); p.fd = -1; }
+    if (p.pid > 0) {
+        kill(-p.pid, SIGTERM);
+        kill(p.pid, SIGTERM);
+        for (int i = 0; i < 20; ++i) {
+            if (waitpid(p.pid, nullptr, WNOHANG) != 0) { p.pid = -1; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (p.pid > 0) {
+            kill(-p.pid, SIGKILL);
+            kill(p.pid, SIGKILL);
+            waitpid(p.pid, nullptr, 0);
+            p.pid = -1;
+        }
+    }
+}
+
+static std::string wf_signature(const WfSettings &ws) {
+    std::ostringstream sig;
+    sig << ws.enabled << '|' << ws.bin_hz << '|' << ws.interval_sec << '|' << ws.min_peak_hz << '|' << ws.max_bins;
+    for (const auto &r : ws.radios) sig << '|' << r.radio << ',' << r.min_mhz << ',' << r.max_mhz;
+    return sig.str();
+}
+
+static void wf_announce(const WfSettings &ws) {
+    if (!ws.enabled) {
+        wf_set_status("{\"disabled\":true}");
+    } else if (ws.radios.empty()) {
+        wf_set_status("{\"error\":\"no radio configured\"}");
+    } else {
+        wf_set_status("{\"state\":\"starting\"}");
+    }
+}
+
+static void waterfall_thread(App app) {
+    WfSettings ws = load_waterfall_settings(app);
+    std::string ws_sig = wf_signature(ws);
+    std::vector<WfProc> procs(ws.radios.size());
+    std::vector<std::chrono::steady_clock::time_point> restart_at(ws.radios.size(), std::chrono::steady_clock::now());
+    auto stall_for = [](const WfSettings &w) {
+        return std::chrono::milliseconds(static_cast<int>(std::max(10.0, w.interval_sec * 20.0) * 1000.0));
+    };
+    auto stall = stall_for(ws);
+    bool reported_wait = false;
+    struct stat cfg_st{};
+    struct timespec cfg_mtime{};
+    if (stat(app.config_file.c_str(), &cfg_st) == 0) cfg_mtime = cfg_st.st_mtim;
+    auto next_cfg_check = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+
+    wf_announce(ws);
+
+    while (!g_stop) {
+        if (std::chrono::steady_clock::now() >= next_cfg_check) {
+            next_cfg_check = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            if (stat(app.config_file.c_str(), &cfg_st) == 0 &&
+                (cfg_st.st_mtim.tv_sec != cfg_mtime.tv_sec || cfg_st.st_mtim.tv_nsec != cfg_mtime.tv_nsec)) {
+                cfg_mtime = cfg_st.st_mtim;
+                WfSettings fresh = load_waterfall_settings(app);
+                const std::string fresh_sig = wf_signature(fresh);
+                if (fresh_sig != ws_sig) {
+                    for (auto &p : procs) wf_kill(p);
+                    ws = fresh;
+                    ws_sig = fresh_sig;
+                    procs.assign(ws.radios.size(), WfProc{});
+                    restart_at.assign(ws.radios.size(), std::chrono::steady_clock::now() + std::chrono::seconds(1));
+                    stall = stall_for(ws);
+                    reported_wait = false;
+                    {
+                        std::lock_guard<std::mutex> lock(g_wf_mutex);
+                        g_wf_frame.clear();
+                    }
+                    wf_announce(ws);
+                }
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_wf_mutex);
+            if (g_wf_clients == 0 && std::chrono::steady_clock::now() - g_wf_last_client > std::chrono::seconds(10)) {
+                g_wf_running = false;
+                break;
+            }
+        }
+        if (!ws.enabled || ws.radios.empty()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            continue;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < procs.size(); ++i) {
+            if (procs[i].pid <= 0 && now >= restart_at[i]) {
+                if (!wf_spawn(ws, ws.radios[i], procs[i])) restart_at[i] = now + std::chrono::seconds(3);
+            }
+        }
+
+        std::vector<pollfd> pfds;
+        std::vector<size_t> idx;
+        for (size_t i = 0; i < procs.size(); ++i) {
+            if (procs[i].fd < 0) continue;
+            pfds.push_back({procs[i].fd, POLLIN, 0});
+            idx.push_back(i);
+        }
+        if (pfds.empty()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            continue;
+        }
+        const int pr = poll(pfds.data(), pfds.size(), 500);
+        if (pr < 0 && errno != EINTR) break;
+
+        bool emit = false;
+        for (size_t k = 0; k < pfds.size(); ++k) {
+            WfProc &p = procs[idx[k]];
+            if (!(pfds[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+            char chunk[65536];
+            bool eof = false;
+            while (true) {
+                const ssize_t r = read(p.fd, chunk, sizeof(chunk));
+                if (r > 0) { p.buf.append(chunk, static_cast<size_t>(r)); continue; }
+                if (r == 0) eof = true;
+                break;
+            }
+            size_t nl;
+            while ((nl = p.buf.find('\n')) != std::string::npos) {
+                std::string line = p.buf.substr(0, nl);
+                p.buf.erase(0, nl + 1);
+                if (wf_parse_line(line, p.row)) {
+                    p.last_line = std::chrono::steady_clock::now();
+                    if (idx[k] == 0 || !procs[0].row.valid || procs[0].pid <= 0) emit = true;
+                }
+            }
+            if (p.buf.size() > 4 * 1024 * 1024) p.buf.clear();
+            if (eof) {
+                wf_kill(p);
+                restart_at[idx[k]] = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                wf_set_status("{\"error\":\"powers stopped (" + json_escape(ws.radios[idx[k]].radio) + "), restarting\"}");
+                reported_wait = false;
+            }
+        }
+
+        const auto after = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < procs.size(); ++i) {
+            if (procs[i].pid > 0 && after - procs[i].last_line > stall) {
+                wf_kill(procs[i]);
+                restart_at[i] = after + std::chrono::seconds(2);
+                wf_set_status("{\"error\":\"no data from " + json_escape(ws.radios[i].radio) + ", restarting powers\"}");
+                reported_wait = false;
+            }
+        }
+
+        if (emit) {
+            std::lock_guard<std::mutex> lock(g_wf_mutex);
+            const std::string frame = wf_build_frame(procs, ws.max_bins, ws.min_peak_hz, g_wf_seq + 1);
+            if (!frame.empty()) {
+                g_wf_frame = frame;
+                ++g_wf_seq;
+                if (!reported_wait) {
+                    const std::string st = "{\"state\":\"live\"}";
+                    if (g_wf_status != st) { g_wf_status = st; ++g_wf_status_seq; }
+                    reported_wait = true;
+                }
+                g_wf_cv.notify_all();
+            }
+        }
+    }
+
+    for (auto &p : procs) wf_kill(p);
+}
+
+static bool send_all(int fd, const std::string &data) {
+    size_t off = 0;
+    while (off < data.size()) {
+        const ssize_t n = send(fd, data.data() + off, data.size() - off, MSG_NOSIGNAL);
+        if (n > 0) { off += static_cast<size_t>(n); continue; }
+        if (n < 0 && errno == EINTR) continue;
+        return false;
+    }
+    return true;
+}
+
+static void serve_waterfall(int fd, const App &app) {
+    std::ostringstream h;
+    h << "HTTP/1.1 200 OK\r\n"
+      << "Date: " << http_date() << "\r\n"
+      << "Server: wsrx-web\r\n"
+      << "Content-Type: text/event-stream; charset=utf-8\r\n"
+      << "Cache-Control: no-store\r\n"
+      << "X-Accel-Buffering: no\r\n"
+      << "Connection: close\r\n\r\n"
+      << "retry: 3000\n\n";
+    timeval tv{};
+    tv.tv_sec = 10;
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    if (!send_all(fd, h.str())) return;
+
+    {
+        std::lock_guard<std::mutex> lock(g_wf_mutex);
+        ++g_wf_clients;
+        g_wf_last_client = std::chrono::steady_clock::now();
+        if (!g_wf_running) {
+            g_wf_running = true;
+            g_wf_status.clear();
+            g_wf_frame.clear();
+            std::thread(waterfall_thread, app).detach();
+        }
+    }
+
+    uint64_t seen_frame = 0;
+    uint64_t seen_status = 0;
+    while (!g_stop) {
+        std::string out;
+        {
+            std::unique_lock<std::mutex> lock(g_wf_mutex);
+            g_wf_cv.wait_for(lock, std::chrono::seconds(15), [&] {
+                return g_stop || (g_wf_seq != seen_frame && !g_wf_frame.empty()) ||
+                       (g_wf_status_seq != seen_status && !g_wf_status.empty());
+            });
+            if (g_wf_status_seq != seen_status && !g_wf_status.empty()) {
+                seen_status = g_wf_status_seq;
+                out += "event: status\ndata: " + g_wf_status + "\n\n";
+            }
+            if (g_wf_seq != seen_frame && !g_wf_frame.empty()) {
+                seen_frame = g_wf_seq;
+                out += "data: " + g_wf_frame + "\n\n";
+            }
+        }
+        if (out.empty()) out = ": ping\n\n";
+        if (!send_all(fd, out)) break;
+    }
+
+    std::lock_guard<std::mutex> lock(g_wf_mutex);
+    --g_wf_clients;
+    g_wf_last_client = std::chrono::steady_clock::now();
+}
+
 static void handle_client(int fd, const App &app) {
     std::string request_str;
     if (!read_full_request(fd, request_str)) { close(fd); return; }
@@ -1841,6 +2391,12 @@ static void handle_client(int fd, const App &app) {
     if (qpos != std::string::npos) {
         path = target.substr(0, qpos);
         query = target.substr(qpos + 1);
+    }
+
+    if (path == "/api/waterfall") {
+        serve_waterfall(fd, app);
+        close(fd);
+        return;
     }
 
     if (path.rfind("/api/", 0) != 0 && method == "GET") {
